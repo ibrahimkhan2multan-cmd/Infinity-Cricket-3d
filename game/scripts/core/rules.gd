@@ -14,28 +14,37 @@ static func play(delivery: Dictionary, style: String, aim: float, press: float, 
 	if shot.hit:
 		var f := Fielding.resolve(shot.from, shot.vel, field, catch_skill, rng)
 		out.field = f
-		out.runs = f.runs
 		if f.kind == "caught":
 			out.wicket = "Caught"
 			out.text = "CAUGHT!"
 		elif f.kind == "four" or f.kind == "six":
+			out.runs = f.runs
 			out.boundary = f.runs
 			out.text = "FOUR!" if f.runs == 4 else "SIX!"
-		else:
-			out.text = "Dot ball" if f.runs == 0 else "%d run%s" % [f.runs, "" if f.runs == 1 else "s"]
-			if f.dropped:
-				out.text = "Dropped! " + out.text
-		return out
+		return out   # a fielded ball is scored once the running is over, see finish()
 	var s: Vector3 = delivery.stumps
 	if absf(s.x) <= 0.15 and s.y <= 0.75:
 		out.wicket = "Bowled"
 		out.text = "BOWLED!"
 		return out
 	var c: Vector3 = delivery.contact
-	if c.x < WIDE_OFF or c.x > WIDE_LEG or c.y > 2.0:
+	var x: float = c.x * delivery.get("hand", 1)
+	if x < WIDE_OFF or x > WIDE_LEG or c.y > 2.0:
 		out.legal = false
 		out.extras = 1
 		out.text = "Wide"
 		return out
 	out.text = "Dot ball"
 	return out
+
+## Completes the outcome of a fielded ball after the batters have run.
+static func finish(out: Dictionary, running: RefCounted) -> void:
+	out.runs = running.done
+	out.text = "Dot ball" if out.runs == 0 else "%d run%s" % [out.runs, "" if out.runs == 1 else "s"]
+	if out.field.dropped:
+		out.text = "Dropped! " + out.text
+	if running.out_who != "":
+		out.wicket = "Run out"
+		out.out_who = running.out_who
+		out.out_end = running.out_end
+		out.text = "RUN OUT!" if out.runs == 0 else "RUN OUT! +%d" % out.runs

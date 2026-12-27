@@ -26,6 +26,7 @@ static func shot_name(style: String, aim: float, height: float, length: float) -
 		base = "on drive"
 	return (prefix + base).capitalize() if prefix == "" else prefix + base
 
+## hand is 1 for a right-hander, -1 for a left-hander (off side mirrors).
 ## press is seconds since release, or -1 for no shot. skill > 1 widens the timing window.
 static func resolve(delivery: Dictionary, style: String, aim: float, press: float, skill: float, rng: RandomNumberGenerator) -> Dictionary:
 	var contact: Vector3 = delivery.contact
@@ -79,5 +80,5 @@ static func resolve(delivery: Dictionary, style: String, aim: float, press: floa
 	var a := deg_to_rad(angle)
 	var l := deg_to_rad(lift)
 	out.hit = true
-	out.vel = Vector3(-sin(a) * cos(l), sin(l), cos(a) * cos(l)) * speed
+	out.vel = Vector3(-sin(a) * cos(l) * delivery.get("hand", 1), sin(l), cos(a) * cos(l)) * speed
 	return out

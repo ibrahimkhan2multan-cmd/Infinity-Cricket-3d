@@ -6,6 +6,9 @@ const MatchState = preload("res://scripts/core/match_state.gd")
 signal quit_requested
 signal restart_requested
 
+const Fielding = preload("res://scripts/core/fielding.gd")
+const FieldEditor = preload("res://scripts/ui/field_editor.gd")
+
 var m: Node3D
 var score: Label
 var info: Label
@@ -15,6 +18,12 @@ var help: Label
 var aim := 0.0          # degrees, positive = off side
 var pad: Control
 var shots: Array[Control] = []
+var runs: Array[Control] = []
+var run_guard := 0.0
+var stance_button: Button
+var side_button: Button
+var field_button: Button
+var throw_button: Button
 var bat_ui: Control
 var bowl_ui: Control
 var type_button: Button
@@ -116,6 +125,33 @@ func setup(match_node: Node3D) -> void:
 		shots.append(b)
 		i += 1
 
+	for spec in [["RUN", "run", Color(0.1, 0.5, 0.2, 0.95), Vector2(-210, -20), Vector2(175, 228)],
+			["GO BACK", "back", Color(0.65, 0.2, 0.12, 0.95), Vector2(-20, -20), Vector2(175, 228)]]:
+		var b := Panel.new()
+		var style := StyleBoxFlat.new()
+		style.bg_color = spec[2]
+		style.set_corner_radius_all(24)
+		b.add_theme_stylebox_override("panel", style)
+		b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		b.set_meta("call", spec[1])
+		bat_ui.add_child(b)
+		_place(b, Control.PRESET_BOTTOM_RIGHT, spec[3], spec[4])
+		var l := _label(b, 32, HORIZONTAL_ALIGNMENT_CENTER)
+		l.text = spec[0]
+		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		l.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		b.visible = false
+		runs.append(b)
+	stance_button = _button(self, "", func(): m.toggle_stance(), Vector2(290, 64))
+	_place(stance_button, Control.PRESET_BOTTOM_LEFT, Vector2(300, -20), Vector2(290, 64))
+	var side := VBoxContainer.new()
+	side.add_theme_constant_override("separation", 12)
+	add_child(side)
+	_place(side, Control.PRESET_CENTER_RIGHT, Vector2(-20, 0), Vector2(250, 220))
+	side_button = _button(side, "", func(): m.toggle_around(), Vector2(250, 62))
+	field_button = _button(side, "", _edit_field, Vector2(250, 62))
+	throw_button = _button(side, "", func(): m.cycle_throw(), Vector2(250, 62))
+
 	bowl_ui = _full(self)
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -136,6 +172,10 @@ func setup(match_node: Node3D) -> void:
 	m.finished.connect(_show_result)
 	refresh()
 
+func _batter_line(index: int, star: bool) -> String:
+	var bat: Dictionary = m.state.current().bats[index]
+	return "%s%s %d (%d)" % ["* " if star else "", m.cfg.teams[m.state.batting_team()].players[index], bat.r, bat.b]
+
 func refresh() -> void:
 	var st: RefCounted = m.state
 	var s: Dictionary = st.current()
@@ -145,23 +185,45 @@ func refresh() -> void:
 		line += " / %d" % st.overs
 	if st.innings == 1:
 		line += "   Target %d (need %d off %d)" % [st.target(), maxi(st.target() - s.runs, 0), st.overs * 6 - s.balls]
+	line += "\n" + _batter_line(s.striker, true) + "    " + _batter_line(s.non_striker, false)
 	info.text = line + "\nThis over: " + " ".join(s.over)
+	pad.queue_redraw()
 	var waiting: bool = m.phase == m.S.WAIT
-	bat_ui.visible = m.user_batting()
-	bowl_ui.visible = not m.user_batting() and waiting
+	var batting: bool = m.user_batting()
+	bat_ui.visible = batting
+	bowl_ui.visible = not batting and waiting
 	meter.visible = meter_on
 	type_button.text = Delivery.BOWLERS[m.bowler_type]
 	var_button.text = m.variation
 	camera_button.text = "Cam: " + m.CAMERAS[m.cam_mode]
 	replay_button.visible = waiting and not m.last_ball.is_empty()
-	if m.user_batting():
-		help.text = "Set direction on the wheel, tap a shot as the ball arrives" if waiting else ""
-		if waiting:
-			help.text = "Tap the pitch to start the ball. Set the wheel, then tap a shot as it arrives"
+	stance_button.visible = batting and waiting
+	stance_button.text = "Stance: %s-hand" % ("Right" if m.hand() > 0 else "Left")
+	side_button.visible = not batting and waiting
+	side_button.text = "Round wicket" if m.around else "Over wicket"
+	field_button.visible = not batting and waiting
+	field_button.text = "Field: " + m.field_preset
+	throw_button.visible = not batting and (waiting or m.phase == m.S.PLAY)
+	throw_button.text = "Throw: " + m.THROW_CHOICES[m.throw_choice]
+	if batting:
+		help.text = "Tap the pitch for the next ball. Field: %s" % m.ai_field if waiting else ""
 	else:
 		help.text = "Drag on the pitch to aim, BOWL, then stop the needle in the green" if waiting else ""
 	if st.practice and waiting:
 		info.text += "\nPractice: wickets do not end the session"
+
+func _edit_field() -> void:
+	if meter_on:
+		return
+	var editor := FieldEditor.new()
+	overlay = editor
+	add_child(editor)
+	editor.open(m.field_preset, m.custom_field, m.hand(), m.bowler_type >= 2)
+	editor.done.connect(func(preset: String, custom: Array):
+		overlay = null
+		editor.queue_free()
+		m.set_field(preset, custom)
+		refresh())
 
 func _next_type() -> void:
 	m.choose_bowler((m.bowler_type + 1) % 4, "")
@@ -203,8 +265,9 @@ func _draw_pad() -> void:
 	pad.draw_line(c, tip, Color(1, 0.9, 0.3), 8)
 	pad.draw_circle(tip, 16, Color(1, 0.9, 0.3))
 	var font := get_theme_default_font()
-	pad.draw_string(font, c + Vector2(62, 6), "OFF", HORIZONTAL_ALIGNMENT_LEFT, -1, 20)
-	pad.draw_string(font, c + Vector2(-100, 6), "LEG", HORIZONTAL_ALIGNMENT_LEFT, -1, 20)
+	var right_hand: bool = m.hand() > 0
+	pad.draw_string(font, c + Vector2(62, 6), "OFF" if right_hand else "LEG", HORIZONTAL_ALIGNMENT_LEFT, -1, 20)
+	pad.draw_string(font, c + Vector2(-100, 6), "LEG" if right_hand else "OFF", HORIZONTAL_ALIGNMENT_LEFT, -1, 20)
 
 func _input(event: InputEvent) -> void:
 	if overlay != null or m == null:
@@ -212,18 +275,30 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch or event is InputEventScreenDrag:
 		var p: Vector2 = event.position
 		if m.user_batting():
+			# RUN and GO BACK replace the shot buttons while the ball is in the field.
+			var running_now: bool = runs[0].visible
+			if running_now and event is InputEventScreenTouch and event.pressed:
+				for b in runs:
+					if b.get_global_rect().has_point(p) and run_guard <= 0.0:
+						b.modulate = Color(1.7, 1.7, 1.7)
+						create_tween().tween_property(b, "modulate", Color.WHITE, 0.2)
+						if b.get_meta("call") == "run":
+							m.call_run()
+						else:
+							m.turn_back()
+						return
 			var rel := p - pad.get_global_rect().get_center()
 			if rel.length() < 160:
 				if rel.length() > 20:
 					aim = rad_to_deg(atan2(rel.x, -rel.y))
 					pad.queue_redraw()
 				return
-			if event is InputEventScreenTouch and event.pressed:
+			if not running_now and event is InputEventScreenTouch and event.pressed:
 				for b in shots:
 					if b.get_global_rect().has_point(p):
 						b.modulate = Color(1.7, 1.7, 1.7)
 						create_tween().tween_property(b, "modulate", Color.WHITE, 0.2)
-						m.swing(b.get_meta("style"), aim)
+						m.swing(b.get_meta("style"), aim * m.hand())
 						return
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -236,6 +311,16 @@ func _unhandled_input(event: InputEvent) -> void:
 		m.aim_at(event.position)
 
 func _process(delta: float) -> void:
+	if m != null:
+		var live: bool = m.user_batting() and m.can_run()
+		if live != runs[0].visible:
+			# A short guard so a late shot tap does not start a run.
+			run_guard = 0.35
+			for b in runs:
+				b.visible = live
+			for b in shots:
+				b.visible = not live
+		run_guard -= delta
 	if meter_on:
 		meter_t += delta
 		meter.queue_redraw()
@@ -276,13 +361,41 @@ func _pause() -> void:
 	if overlay != null:
 		return
 	var box := _dialog("Paused", score.text + "\n" + info.text)
-	_button(box, "Resume", _close, Vector2(360, 72))
+	_button(box, "Resume", _close, Vector2(360, 64))
+	_button(box, "Scorecard", func():
+		_close()
+		_scorecard(), Vector2(360, 64))
+	if m.state.practice and (m.phase == m.S.WAIT or m.phase == m.S.RESULT):
+		_button(box, "Switch to %s" % ("bowling" if m.user_batting() else "batting"), func():
+			_close()
+			m.swap_sides(), Vector2(360, 64))
 	_button(box, "Sound: on" if m.sfx.volume > 0 else "Sound: off", func():
 		m.sfx.volume = 0.0 if m.sfx.volume > 0 else 0.8
 		_close(), Vector2(360, 72))
 	_button(box, "Quit to menu", func():
 		_close()
 		quit_requested.emit(), Vector2(360, 72))
+	get_tree().paused = true
+
+func _card(innings: int) -> String:
+	var st: RefCounted = m.state
+	var team: int = st.batting_first if innings == 0 else 1 - st.batting_first
+	var s: Dictionary = st.scores[innings]
+	var text := "%s  %d/%d (%s)\n" % [st.names[team], s.runs, s.wickets, MatchState.overs_text(s.balls)]
+	for i in 11:
+		var bat: Dictionary = s.bats[i]
+		if bat.b > 0 or bat.out != "":
+			text += "%s   %d (%d)   %s\n" % [m.cfg.teams[team].players[i], bat.r, bat.b, bat.out if bat.out != "" else "not out"]
+	return text + "Extras %d" % s.extras
+
+func _scorecard() -> void:
+	var box := _dialog("Scorecard", "")
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 60)
+	box.add_child(row)
+	for i in m.state.innings + 1:
+		_label(row, 20).text = _card(i)
+	_button(box, "Close", _close, Vector2(360, 64))
 	get_tree().paused = true
 
 func _show_result(result: String) -> void:
@@ -294,5 +407,14 @@ func _show_result(result: String) -> void:
 		lines += "%s  %d/%d (%s)   4s: %d   6s: %d   Extras: %d\n" % [st.names[team], s.runs, s.wickets,
 			MatchState.overs_text(s.balls), s.fours, s.sixes, s.extras]
 	var box := _dialog(result, lines)
+	_button(box, "Scorecard", func():
+		overlay.queue_free()
+		overlay = null
+		_scorecard_then_result(result), Vector2(360, 72))
 	_button(box, "Play again", func(): restart_requested.emit(), Vector2(360, 72))
 	_button(box, "Main menu", func(): quit_requested.emit(), Vector2(360, 72))
+
+func _scorecard_then_result(result: String) -> void:
+	_scorecard()
+	var close: Button = overlay.find_children("*", "Button", true, false)[0]
+	close.pressed.connect(func(): _show_result.call_deferred(result))

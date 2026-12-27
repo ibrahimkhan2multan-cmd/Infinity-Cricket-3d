@@ -8,10 +8,14 @@ const AI = preload("res://scripts/core/ai.gd")
 
 const SAVE := "user://settings.cfg"
 const TEAMS := [
-	{"name": "Indus Falcons", "shirt": Color("0f7a48"), "trousers": Color("0a4a2c")},
-	{"name": "Coral Sharks", "shirt": Color("e0642a"), "trousers": Color("1d3557")},
-	{"name": "Northern Wolves", "shirt": Color("2a55c0"), "trousers": Color("16306e")},
-	{"name": "Desert Kings", "shirt": Color("e2b318"), "trousers": Color("7a1f2b")},
+	{"name": "Indus Falcons", "shirt": Color("0f7a48"), "trousers": Color("0a4a2c"),
+		"players": ["Zayan", "Rehan", "Faris", "Hamdan", "Ashar", "Taimur", "Noman", "Saqib", "Irfan", "Junaid", "Waleed"]},
+	{"name": "Coral Sharks", "shirt": Color("e0642a"), "trousers": Color("1d3557"),
+		"players": ["Marlow", "Keane", "Ruben", "Castell", "Dorsey", "Finch", "Orrin", "Pike", "Sellers", "Vance", "Yates"]},
+	{"name": "Northern Wolves", "shirt": Color("2a55c0"), "trousers": Color("16306e"),
+		"players": ["Anders", "Brandt", "Eskil", "Halvor", "Ivar", "Jorund", "Leif", "Magne", "Rurik", "Stellan", "Torben"]},
+	{"name": "Desert Kings", "shirt": Color("e2b318"), "trousers": Color("7a1f2b"),
+		"players": ["Arjun", "Devan", "Harith", "Kabir", "Lokesh", "Manav", "Nirav", "Ojas", "Pranav", "Rudra", "Tejas"]},
 ]
 const QUALITY := ["Low", "Medium", "High"]
 
@@ -141,7 +145,7 @@ func show_settings() -> void:
 func show_help() -> void:
 	var box := _screen("How to play")
 	var l := Label.new()
-	l.text = "BATTING\nTap the pitch to face a ball. Point the wheel where you want to hit.\nTap DEFEND, SWEEP, STROKE or LOFT just as the ball reaches you.\nSWEEP toward OFF is a reverse sweep.\n\nBOWLING\nPick the bowler and delivery, drag on the pitch to aim,\npress BOWL, then STOP with the needle in the green."
+	l.text = "BATTING\nTap the pitch to face a ball. Point the wheel where you want to hit.\nTap DEFEND, SWEEP, STROKE or LOFT just as the ball reaches you.\nSWEEP toward OFF is a reverse sweep.\n\nRUNNING\nTap RUN after you hit. Tap it again for a second run. GO BACK cancels a risky one.\n\nBOWLING\nPick the bowler and delivery, drag on the pitch to aim,\npress BOWL, then STOP with the needle in the green.\nSet your field, bowl over or round the wicket, and choose where to throw."
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(l)
 	_button(box, "Back", show_main)

@@ -6,15 +6,32 @@ const Physics = preload("res://scripts/core/physics.gd")
 const SPEED := 6.0
 const REACT := 0.35
 const REACH := 1.4
-const RUN_TIME := 3.0
+const WINDUP := 0.6
+const THROW_SPEED := 27.0
 
-## Positions are (x, z). Index 0 is the keeper, index 1 the bowler.
-static func default_field(spin: bool) -> Array[Vector2]:
+const PRESETS := ["Balanced", "Attacking", "Defensive"]
+## The nine movable fielders for a right-hander, as (x, z). Slips are placed from the keeper.
+const SPOTS := {
+	"Balanced": [Vector2(-3.5, -0.5), Vector2(-21, -9), Vector2(-25, 9), Vector2(-19, 27), Vector2(19, 29),
+		Vector2(27, 2), Vector2(22, -24), Vector2(-48, 30), Vector2(40, 42)],
+	"Attacking": [Vector2(-3.0, -0.5), Vector2(-5.5, 0.5), Vector2(-18, -13), Vector2(-21, 10), Vector2(-13, 25),
+		Vector2(14, 25), Vector2(23, 0), Vector2(17, -19), Vector2(-42, 36)],
+	"Defensive": [Vector2(-3.5, -0.5), Vector2(-32, -9), Vector2(-55, 10), Vector2(-35, 48), Vector2(35, 48),
+		Vector2(58, 5), Vector2(45, -40), Vector2(-48, -36), Vector2(2, 59)],
+}
+
+## Index 0 is the keeper, index 1 the bowler. custom overrides the nine others (right-hander frame).
+static func make_field(spin: bool, preset := "Balanced", hand := 1, custom: Array = []) -> Array[Vector2]:
 	var keeper_z := -11.4 if spin else -18.0
-	return [Vector2(0.0, keeper_z), Vector2(0.6, 8.0),
-		Vector2(-3.5, keeper_z - 0.5), Vector2(-21, -9), Vector2(-25, 9),
-		Vector2(-19, 27), Vector2(19, 29), Vector2(27, 2),
-		Vector2(22, -24), Vector2(-48, 30), Vector2(40, 42)]
+	var field: Array[Vector2] = [Vector2(0.0, keeper_z), Vector2(0.6, 8.0)]
+	var spots: Array = custom if custom.size() == 9 else SPOTS[preset]
+	for i in spots.size():
+		var p: Vector2 = spots[i]
+		# Slips are stored relative to the keeper so they move up for spinners.
+		if custom.size() != 9 and (i == 0 or (preset == "Attacking" and i == 1)):
+			p.y += keeper_z
+		field.append(Vector2(p.x * hand, p.y))
+	return field
 
 static func resolve(from: Vector3, vel: Vector3, field: Array[Vector2], catch_skill: float, rng: RandomNumberGenerator) -> Dictionary:
 	var sim := Physics.simulate(from, vel, 0.0, 0.0, 12.0, -INF, true)
@@ -39,7 +56,7 @@ static func resolve(from: Vector3, vel: Vector3, field: Array[Vector2], catch_sk
 		if best >= 0:
 			break
 	var res := {"points": pts, "fielder": best, "time": best_i * Physics.STEP, "runs": 0,
-		"kind": "field", "dropped": false, "throw_time": 0.0}
+		"kind": "field", "dropped": false}
 	if best < 0 and over_rope:
 		res.kind = "six" if bounce < 0 else "four"
 		res.runs = 6 if bounce < 0 else 4
@@ -65,9 +82,12 @@ static func resolve(from: Vector3, vel: Vector3, field: Array[Vector2], catch_sk
 			return res
 		res.dropped = true
 		res.time += 0.8
-	var dist := Vector2(pick.x, pick.z).distance_to(Vector2(0, -Physics.HALF_PITCH))
-	res.throw_time = dist / 27.0 + 0.6
-	# Batters only take runs they can finish before the throw arrives (no run-outs yet).
-	var total: float = res.time + res.throw_time
-	res.runs = clampi(int((total - 0.4) / RUN_TIME), 0, 3)
 	return res
+
+## Where the fielder picks the ball up, and how long a throw to one end takes from there.
+static func throw_arrival(res: Dictionary, end: int) -> float:
+	var pick := Physics.at(res.points, res.time)
+	return res.time + WINDUP + Vector2(pick.x, pick.z).distance_to(Vector2(0, end * Physics.HALF_PITCH)) / THROW_SPEED
+
+static func nearest_end(res: Dictionary) -> int:
+	return -1 if Physics.at(res.points, res.time).z < 0.0 else 1

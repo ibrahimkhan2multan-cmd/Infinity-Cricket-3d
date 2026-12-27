@@ -15,6 +15,7 @@ var phase := 0.0
 var action := ""
 var action_t := 0.0
 var shot_style := "drive"
+var number_label: Label3D
 
 static func _joint(parent: Node3D, pos: Vector3) -> Node3D:
 	var j := Node3D.new()
@@ -41,6 +42,7 @@ func build(shirt: Color, trousers: Color, role: String, number: int) -> void:
 	label.position = Vector3(0, 0.34, -0.215)
 	label.rotation.y = PI
 	torso.add_child(label)
+	number_label = label
 	for side in [-1.0, 1.0]:
 		var shoulder := _joint(torso, Vector3(0.25 * side, 0.54, 0))
 		Mat.node(shoulder, Mat.cyl(0.06, 0.3), shirt, Vector3(0, -0.14, 0))
@@ -149,11 +151,11 @@ func _shot() -> void:
 		bat.rotation = Vector3(angle, 0, 0)
 
 func _bowl() -> void:
-	# Arm goes over the shoulder; release is at action_t = 0.25.
+	# Right arm goes over the shoulder (arm 0 is on the model's right); release is at action_t = 0.25.
 	var t := clampf(action_t / 0.5, 0.0, 1.0)
 	torso.rotation.x = lerpf(-0.25, 0.65, t)
-	arms[1].rotation = Vector3(lerpf(0.4, -5.6, t), 0, 0)
-	arms[0].rotation = Vector3(lerpf(-2.8, 0.4, t), 0, 0)
-	elbows[1].rotation = Vector3.ZERO
+	arms[0].rotation = Vector3(lerpf(0.4, -5.6, t), 0, 0)
+	arms[1].rotation = Vector3(lerpf(-2.8, 0.4, t), 0, 0)
+	elbows[0].rotation = Vector3.ZERO
 	legs[0].rotation.x = -0.7
 	legs[1].rotation.x = 0.5

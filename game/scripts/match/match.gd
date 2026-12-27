@@ -7,6 +7,7 @@ const Fielding = preload("res://scripts/core/fielding.gd")
 const Rules = preload("res://scripts/core/rules.gd")
 const MatchState = preload("res://scripts/core/match_state.gd")
 const AI = preload("res://scripts/core/ai.gd")
+const Running = preload("res://scripts/core/running.gd")
 const Stadium = preload("res://scripts/match/stadium.gd")
 const Player = preload("res://scripts/match/player.gd")
 const Mat = preload("res://scripts/match/mat.gd")
@@ -17,7 +18,7 @@ signal finished(result: String)
 
 enum S { WAIT, RUNUP, FLIGHT, PLAY, RESULT, DONE }
 const CAMERAS := ["Auto", "Behind bowler", "Batting", "Broadcast", "Side"]
-const BOWL_X := 0.35
+const THROW_CHOICES := ["Auto", "Keeper end", "Bowler end"]
 
 var cfg: Dictionary
 var state := MatchState.new()
@@ -53,6 +54,16 @@ var replaying := false
 var decided_at := 0.0
 var shown_innings := 0
 var last_ball := {}
+var around := false        # bowl round the wicket
+var throw_choice := 0      # where your fielders throw
+var field_preset := "Balanced"
+var custom_field: Array = []
+var ai_field := "Balanced"
+var running: RefCounted
+var run_margin := 0.3
+var throw_end := 1
+var throw_at := 0.0
+var run_events: Array = []  # [time, "run"/"back"], kept for replays
 
 func setup(config: Dictionary) -> void:
 	cfg = config
@@ -116,7 +127,7 @@ func choose_bowler(type: int, v: String) -> void:
 		return
 	bowler_type = type
 	variation = v if v != "" else Delivery.VARIATIONS[type][0]
-	aim = Delivery.default_aim(variation)
+	aim = Delivery.default_aim(variation, hand())
 
 ## Screen drag while bowling: move the pitching marker.
 func aim_at(screen: Vector2) -> void:
@@ -134,29 +145,99 @@ func _ready_ball() -> void:
 	clock = 0.0
 	replaying = false
 	shot_input = {}
-	field = Fielding.default_field(bowler_type >= 2)
+	_set_field()
 	for i in fielders.size():
 		var f := fielders[i]
-		f.position = Vector3(field[i].x, 0, field[i].y)
 		f.move = 0.0
 		f.look_at_from_position(f.position, Vector3(0, 0, -Physics.HALF_PITCH), Vector3.UP, true)
 		f.play("crouch" if i == 0 or i == 2 else "")
-	bowler.position = Vector3(BOWL_X + 0.35, 0, _runup_start())
+	bowler.position = Vector3(_bowler_x() * 1.6, 0, _runup_start())
 	bowler.rotation = Vector3(0, PI, 0)
-	batter.position = Vector3(0.36, 0, -8.75)
-	batter.rotation = Vector3(0, -PI / 2, 0)   # side-on, chest to the off side
-	batter.move = 0.0
-	batter.play("stance")
-	runner.position = Vector3(-2.0, 0, 8.9)
-	runner.rotation = Vector3(0, PI, 0)
-	runner.move = 0.0
-	runner.play("")
+	_place_batters()
 	umpire.position = Vector3(-1.5, 0, 12.4)
 	umpire.rotation = Vector3(0, PI, 0)
 	umpire.play("")
 	ball.visible = false
 	stadium.break_stumps(false)
+	stadium.break_stumps(false, 1)
+	running = null
 	changed.emit()
+
+func hand() -> int:
+	return state.striker().hand
+
+func _release_x() -> float:
+	return Delivery.ROUND_X if around else Delivery.OVER_X
+
+## Body position: the right arm sits 0.25 to the +X side when running in.
+func _bowler_x() -> float:
+	return _release_x() - 0.25
+
+func _place_fielder(i: int) -> void:
+	var f := fielders[i]
+	f.position = Vector3(field[i].x, 0, field[i].y)
+	f.look_at_from_position(f.position, Vector3(0, 0, -Physics.HALF_PITCH), Vector3.UP, true)
+
+func _set_field() -> void:
+	var spin := bowler_type >= 2
+	if user_batting():
+		field = Fielding.make_field(spin, ai_field, hand())
+	else:
+		field = Fielding.make_field(spin, field_preset if field_preset != "Custom" else "Balanced", hand(),
+			custom_field if field_preset == "Custom" else [])
+	for i in fielders.size():
+		_place_fielder(i)
+
+func _place_batters() -> void:
+	var s: Dictionary = state.current()
+	var h := hand()
+	batter.position = Vector3(0.36 * h, 0, -8.75)
+	batter.rotation = Vector3(0, -PI / 2 * h, 0)   # side-on, chest to the off side
+	batter.move = 0.0
+	batter.number_label.text = str(s.striker + 1)
+	batter.play("stance")
+	# The non-striker waits on the side away from the bowler.
+	runner.position = Vector3(1.9 if _release_x() < 0.0 else -1.9, 0, 8.9)
+	runner.rotation = Vector3(0, PI, 0)
+	runner.move = 0.0
+	runner.number_label.text = str(s.non_striker + 1)
+	runner.play("")
+
+## Change-sides controls. All only act between balls.
+func toggle_stance() -> void:
+	if phase != S.WAIT or not user_batting():
+		return
+	state.striker().hand = -hand()
+	_set_field()
+	_place_batters()
+	changed.emit()
+
+func toggle_around() -> void:
+	if phase != S.WAIT or user_batting():
+		return
+	around = not around
+	_ready_ball()
+
+func cycle_throw() -> void:
+	throw_choice = (throw_choice + 1) % THROW_CHOICES.size()
+	_update_throw()
+	changed.emit()
+
+func set_field(preset: String, custom: Array) -> void:
+	field_preset = preset
+	custom_field = custom
+	if phase == S.WAIT:
+		_ready_ball()
+
+## Practice only: swap between batting and bowling.
+func swap_sides() -> void:
+	if not state.practice or (phase != S.WAIT and phase != S.RESULT):
+		return
+	state.batting_first = 1 - state.batting_first
+	for i in state.scores.size():
+		state.scores[i] = MatchState._blank()
+	last_ball = {}
+	_new_innings()
 
 func _runup_start() -> float:
 	return [22.0, 18.0, 13.0, 13.0][bowler_type]
@@ -165,11 +246,13 @@ func _runup_start() -> float:
 func start_ball(accuracy := -1.0) -> void:
 	if phase != S.WAIT:
 		return
-	if user_batting():
-		bowler_type = rng.randi() % 4 if state.current().balls % 6 == 0 else bowler_type
-		field = Fielding.default_field(bowler_type >= 2)
-		fielders[0].position.z = field[0].y
-		fielders[2].position.z = field[2].y
+	if user_batting() and state.current().balls % 6 == 0:
+		# A new over: the computer picks a bowler, a side and a field.
+		bowler_type = rng.randi() % 4
+		around = rng.randf() < 0.3
+		ai_field = Fielding.PRESETS[rng.randi() % 3]
+		_set_field()
+		_place_batters()
 	var fatigue := (1.0 - stamina) * 0.35
 	error = (accuracy if accuracy >= 0.0 else 0.25) + fatigue
 	bowler.position.z = _runup_start()
@@ -188,9 +271,9 @@ func swing(style: String, direction: float) -> void:
 
 func _release() -> void:
 	if user_batting():
-		delivery = AI.bowl(bowler_type, cfg.difficulty, rng)
+		delivery = AI.bowl(bowler_type, cfg.difficulty, rng, hand(), around)
 	else:
-		delivery = Delivery.create(bowler_type, variation, aim, clampf(error, 0.0, 1.0), rng)
+		delivery = Delivery.create(bowler_type, variation, aim, clampf(error, 0.0, 1.0), rng, hand(), around)
 		var chasing: bool = state.innings == 1 and state.target() - state.current().runs > (cfg.overs * 6 - state.current().balls) * 1.2
 		var plan := AI.bat(delivery, cfg.difficulty, chasing, rng)
 		shot_input = plan if plan.style != "" else {"style": "", "aim": 0.0, "press": -1.0}
@@ -206,7 +289,8 @@ func _decide() -> void:
 	var catching: float = [0.7, 0.82, 0.92][cfg.difficulty] if user_batting() else 0.85
 	outcome = Rules.play(delivery, shot_input.get("style", "") if has else "", shot_input.get("aim", 0.0),
 		shot_input.get("press", -1.0), skill, catching, field, rng)
-	last_ball = {"delivery": delivery, "outcome": outcome, "shot": shot_input.duplicate()}
+	last_ball = {"delivery": delivery, "outcome": outcome, "shot": shot_input.duplicate(),
+		"field": field.duplicate(), "stance": [batter.position, batter.rotation], "events": [], "choice": throw_choice}
 	_start_play()
 
 func _start_play() -> void:
@@ -218,6 +302,67 @@ func _start_play() -> void:
 		sfx.play("bat")
 		if outcome.field.fielder >= 0:
 			fielders[outcome.field.fielder].play("")
+		if outcome.field.kind == "field":
+			running = Running.new()
+			if not replaying:
+				run_events = []
+			run_margin = AI.run_margin(cfg.difficulty, rng)
+			_update_throw()
+
+## Which end the ball is going to, and when it gets there. Fixed once it leaves the hand.
+func _update_throw() -> void:
+	if phase != S.PLAY or running == null or running.dead:
+		return
+	var f: Dictionary = outcome.field
+	if clock > f.time + 0.35:
+		return
+	var choice: int = throw_choice if not user_batting() else 0
+	if replaying:
+		choice = last_ball.choice
+	throw_end = [Fielding.nearest_end(f), -1, 1][choice]
+	throw_at = Fielding.throw_arrival(f, throw_end)
+	if not replaying:
+		last_ball.choice = choice
+
+## The batting side's RUN and BACK buttons.
+func call_run() -> void:
+	_record("run")
+
+func turn_back() -> void:
+	_record("back")
+
+func can_run() -> bool:
+	return phase == S.PLAY and not replaying and running != null and not running.dead
+
+func _record(what: String) -> void:
+	if not can_run() or not user_batting():
+		return
+	run_events.append([clock, what])
+	running.call_run() if what == "run" else running.turn_back()
+
+func _step_running(delta: float) -> void:
+	if running.dead:
+		return
+	if replaying:
+		while not run_events.is_empty() and run_events[0][0] <= clock:
+			var event: Array = run_events.pop_front()
+			running.call_run() if event[1] == "run" else running.turn_back()
+	elif not user_batting() or auto_play:
+		var before: bool = running.active
+		running.think(clock, throw_at, run_margin)
+		if running.active and not before:
+			run_margin = AI.run_margin(cfg.difficulty, rng)
+			last_ball.events.append([clock, "run"])
+	running.step(delta)
+	if clock >= throw_at:
+		running.arrive(throw_end)
+		if user_batting() and not replaying and not auto_play:
+			last_ball.events = run_events.duplicate()
+		if running.out_who != "":
+			stadium.break_stumps(true, 0 if running.out_end < 0 else 1)
+			sfx.play("wicket")
+		if not replaying:
+			Rules.finish(outcome, running)
 
 func _process(delta: float) -> void:
 	clock += delta
@@ -241,7 +386,7 @@ func _runup() -> void:
 	var dur := 1.5
 	var t := clampf(clock / dur, 0.0, 1.0)
 	bowler.position.z = lerpf(_runup_start(), 9.0, t)
-	bowler.position.x = lerpf(BOWL_X + 0.9, BOWL_X + 0.22, t)
+	bowler.position.x = lerpf(_bowler_x() * 1.6, _bowler_x(), t)
 	bowler.move = 6.5 if bowler_type == 0 else (5.0 if bowler_type == 1 else 3.0)
 	if clock > dur - 0.25 and bowler.action != "bowl":
 		bowler.move = 0.0
@@ -317,42 +462,41 @@ func _play_out(delta: float) -> void:
 						man.play("catch" if since < 0.5 else "celebrate")
 					ball.position = man.position + Vector3(0, 2.0, 0)
 				else:
-					var to := Vector3(0, 0.8, Delivery.STUMPS_Z)
+					var to := Vector3(0, 0.7, throw_end * Physics.HALF_PITCH)
 					if since < 0.6:
 						ball.position = man.position + Vector3(0, 1.0, 0)
 						man.look_at_from_position(man.position, Vector3(to.x, 0, to.z), Vector3.UP, true)
 						if man.action != "throw" and since > 0.3:
 							man.play("throw")
 					else:
-						var k := clampf((since - 0.6) / maxf(f.throw_time - 0.6, 0.2), 0.0, 1.0)
+						var k := clampf((since - 0.6) / maxf(throw_at - f.time - 0.6, 0.2), 0.0, 1.0)
 						var from: Vector3 = man.position + Vector3(0, 1.8, 0)
 						ball.position = from.lerp(to, k) + Vector3(0, sin(PI * k) * from.distance_to(to) * 0.08, 0)
-		_run_between(outcome.runs)
+		if running != null:
+			_step_running(delta)
+			_show_running()
 		match f.kind:
 			"caught": end = f.time + 1.0
-			"field": end = maxf(f.time + f.throw_time, outcome.runs * Fielding.RUN_TIME) + 0.2
+			"field": end = maxf(throw_at, clock + 1.0 if running.active and not running.dead else 0.0) + 0.7
 			_: end = pts.size() * Physics.STEP + 0.5
 	_trail()
 	if clock >= end:
 		_finish_ball()
 
-## Both batters swap ends once per run.
-func _run_between(runs: int) -> void:
-	if runs == 0 or runs > 3:
+## Moves both batters according to how far the current run has got.
+func _show_running() -> void:
+	if running.done == 0 and not running.active and running.progress == 0.0:
 		return
-	var done := clock / Fielding.RUN_TIME
-	var pos := pingpong(minf(done, float(runs)), 1.0)
-	var moving := done < runs
-	var forward := int(done) % 2 == 0
-	batter.position = Vector3(0.9, 0, lerpf(-8.75, 8.9, pos))
-	runner.position = Vector3(-1.0, 0, lerpf(8.9, -8.75, pos))
-	for p in [batter, runner]:
-		if p == batter and clock < 0.35:
-			continue
-		p.move = 6.0 if moving else 0.0
+	var home := -8.75 if running.done % 2 == 0 else 8.9
+	var other := 8.9 if running.done % 2 == 0 else -8.75
+	batter.position = Vector3(0.9, 0, lerpf(home, other, running.progress))
+	runner.position = Vector3(-1.1, 0, lerpf(other, home, running.progress))
+	for pair in [[batter, home, other], [runner, other, home]]:
+		var p: Node3D = pair[0]
+		p.move = 6.0 if running.active and not running.dead else 0.0
 		p.action = ""
-	batter.rotation.y = 0.0 if forward else PI
-	runner.rotation.y = PI if forward else 0.0
+		var toward: float = pair[1] if running.back else pair[2]
+		p.rotation.y = 0.0 if toward > p.position.z else PI
 
 func _finish_ball() -> void:
 	phase = S.RESULT
@@ -365,7 +509,10 @@ func _finish_ball() -> void:
 	var sub := "%s %s  %d km/h" % [Delivery.BOWLERS[delivery.bowler], delivery.variation, delivery.kmh]
 	if outcome.shot.timing != "":
 		sub += "  |  %s, %s" % [s, outcome.shot.timing]
+	var had_over: bool = outcome.legal and (state.current().balls + 1) % 6 == 0
 	state.apply(outcome)
+	if had_over and not state.complete:
+		sub += "  |  Over. Batters change strike"
 	message.emit(outcome.text, sub)
 	if outcome.wicket != "":
 		umpire.play("umpire_out")
@@ -381,7 +528,7 @@ func _finish_ball() -> void:
 
 ## Plays the last delivery again from the side camera without changing the score.
 func replay() -> void:
-	if phase != S.WAIT or last_ball.is_empty():
+	if phase != S.WAIT or last_ball.is_empty() or state.complete:
 		return
 	replaying = true
 	delivery = last_ball.delivery
@@ -390,7 +537,18 @@ func replay() -> void:
 	var played: Dictionary = last_ball.shot
 	if played.get("press", -1.0) >= 0.0:
 		shot_input = played.duplicate()
-	bowler.position = Vector3(BOWL_X + 0.22, 0, 9.0)
+	bowler.position = Vector3(delivery.release.x - 0.25, 0, 9.0)
+	field.assign(last_ball.field)
+	for i in fielders.size():
+		_place_fielder(i)
+	batter.position = last_ball.stance[0]
+	batter.rotation = last_ball.stance[1]
+	batter.play("stance")
+	runner.position = Vector3(1.9 if delivery.release.x < 0.0 else -1.9, 0, 8.9)
+	run_events = last_ball.events.duplicate()
+	stadium.break_stumps(false)
+	stadium.break_stumps(false, 1)
+	running = null
 	bowler.play("bowl")
 	batter.shot_style = shot_input.style
 	phase = S.FLIGHT

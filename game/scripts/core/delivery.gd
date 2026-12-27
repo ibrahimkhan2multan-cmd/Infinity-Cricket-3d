@@ -13,9 +13,11 @@ const VARIATIONS := [
 const RELEASE_Z := 8.6
 const CONTACT_Z := -8.6
 const STUMPS_Z := -Physics.HALF_PITCH
+const OVER_X := -0.35    # release point for a right-arm bowler, over the wicket
+const ROUND_X := 0.9
 
 ## Default pitching point (x, z) for a variation. Length is measured from the striker's stumps.
-static func default_aim(variation: String) -> Vector2:
+static func default_aim(variation: String, hand := 1) -> Vector2:
 	var length := 6.0
 	match variation:
 		"Yorker": length = 1.6
@@ -23,16 +25,16 @@ static func default_aim(variation: String) -> Vector2:
 		"Full Toss": length = -1.5
 		"Flighted": length = 4.5
 		"Quicker": length = 5.0
-	return Vector2(-0.1, STUMPS_Z + length)
+	return Vector2(-0.1 * hand, STUMPS_Z + length)
 
 ## error is 0 (perfect release) to 1 (worst). rng makes it repeatable.
-static func create(bowler: int, variation: String, aim: Vector2, error: float, rng: RandomNumberGenerator) -> Dictionary:
+static func create(bowler: int, variation: String, aim: Vector2, error: float, rng: RandomNumberGenerator, hand := 1, around := false) -> Dictionary:
 	var speed: float = SPEED[bowler]
 	var swing := 0.0
 	var turn := 0.0
 	match variation:
-		"Outswing": swing = -2.2
-		"Inswing": swing = 2.2
+		"Outswing": swing = -2.2 * hand
+		"Inswing": swing = 2.2 * hand
 		"Cutter": turn = -1.1
 		"Off Break": turn = 1.9
 		"Leg Break": turn = -2.2
@@ -44,7 +46,7 @@ static func create(bowler: int, variation: String, aim: Vector2, error: float, r
 		"Stock": turn = rng.randf_range(-0.35, 0.35)
 	var target := aim + Vector2(rng.randfn(0.0, 0.45), rng.randfn(0.0, 1.6)) * error
 	target.y = clampf(target.y, STUMPS_Z - 2.5, 3.0)
-	var release := Vector3(0.35, 2.15, RELEASE_Z)
+	var release := Vector3(ROUND_X if around else OVER_X, 2.15, RELEASE_Z)
 	var vel := _solve(release, target, speed, swing)
 	var sim := Physics.simulate(release, vel, swing, turn, 3.0, STUMPS_Z - 9.0)
 	var pts: PackedVector3Array = sim.points
@@ -63,7 +65,7 @@ static func create(bowler: int, variation: String, aim: Vector2, error: float, r
 	return {
 		"points": pts, "bounce": sim.bounce, "arrive": arrive * Physics.STEP,
 		"contact": pts[arrive], "stumps": pts[at_stumps], "bowler": bowler,
-		"variation": variation, "kmh": int(speed * 3.6),
+		"variation": variation, "release": release, "hand": hand, "kmh": int(speed * 3.6),
 		"length": (pts[sim.bounce].z - STUMPS_Z) if sim.bounce >= 0 else -2.0,
 	}
 

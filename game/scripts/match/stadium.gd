@@ -48,15 +48,16 @@ void fragment() {
 	_stands(quality)
 	_floodlights(night)
 
-func break_stumps(broken: bool) -> void:
+## end 0 is the striker's (keeper's) end, 1 the bowler's.
+func break_stumps(broken: bool, end := 0) -> void:
 	var i := 0
-	for part in stumps[0].get_children():
+	for part in stumps[end].get_children():
 		var rest := Vector3([-0.095, 0.0, 0.095, -0.048, 0.048][i], 0.355 if i < 3 else 0.72, 0)
 		part.position = rest
 		part.rotation = Vector3.ZERO
 		if broken:
 			part.rotation = Vector3(-0.5 - 0.25 * (i % 3), 0, (i - 2) * 0.3)
-			part.position += Vector3((i - 2) * 0.08, 0.3 if i >= 3 else 0.0, -0.18)
+			part.position += Vector3((i - 2) * 0.08, 0.3 if i >= 3 else 0.0, -0.18 * (1 if end == 0 else -1))
 		i += 1
 
 func _sky(night: bool, quality: int) -> void:
