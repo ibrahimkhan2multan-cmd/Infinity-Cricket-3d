@@ -8,6 +8,11 @@ var used := {}
 var replayed := false
 var replay_runs := -1
 var finger_down := Vector2(-1, -1)
+var two := false           # the last part: two people on one phone, touches only
+var two_wait := 0
+var two_balls := 0
+var two_swings := 0
+var two_was_shot := false
 
 func _initialize() -> void:
 	main = load("res://scenes/main.tscn").instantiate()
@@ -61,11 +66,13 @@ func _process(_delta: float) -> bool:
 		touch(finger_down, false)
 		finger_down = Vector2(-1, -1)
 		return false
+	if two:
+		return _two_players()
 	if matches != last:
 		if main.game:
 			main.stop()
 		if matches >= 3:
-			return _finish()
+			return _begin_two()
 		last = matches
 		_start()
 		return false
@@ -124,6 +131,51 @@ func _process(_delta: float) -> bool:
 		return true
 	return false
 
+func _begin_two() -> bool:
+	two = true
+	main.opts.overs = 1
+	main.practice = false
+	main.local2 = true
+	main.start(true)
+	two_wait = 10
+	return false
+
+func _two_players() -> bool:
+	if two_wait > 0:
+		two_wait -= 1
+		return false
+	var g = main.game
+	var hud = main.hud
+	if g.state.current().balls >= 4 or g.state.innings > 0 or frames > 200000:
+		if two_swings == 0:
+			printerr("SMOKE two players: no shot was played")
+			quit(1)
+			return true
+		main.stop()
+		main.local2 = false
+		used["two players"] = true
+		return _finish()
+	if g.phase == g.S.WAIT and g.armed < 0.0:
+		assert(hud.bowl_ui.visible and not hud.bat_ui.visible)
+		tap(hud.bowl_button)
+		two_wait = 8
+	elif g.phase == g.S.WAIT:
+		# The bowler has finished; the ball must wait for the batter's tap.
+		assert(hud.bat_ui.visible and not hud.bowl_ui.visible and not g.marker.visible)
+		if hud.arm_guard <= 0.0:
+			finger_down = Vector2(640, 300)
+			touch(finger_down)
+			two_balls += 1
+			two_wait = 3
+	elif g.phase == g.S.FLIGHT and g.shot_input.is_empty() and g.clock >= g.delivery.arrive - 0.16:
+		tap(hud.shots[2])
+		two_wait = 2
+		two_was_shot = true
+	elif two_was_shot and not g.shot_input.is_empty():
+		two_swings += 1
+		two_was_shot = false
+	return false
+
 func _finish() -> bool:
 	# Practice mode: switch from batting to bowling and back.
 	main.practice = true
@@ -134,7 +186,7 @@ func _finish() -> bool:
 	if bowling and main.game.user_batting():
 		used["swap sides"] = true
 	print("Used: ", used.keys())
-	for key in ["shot", "run button", "stance", "field", "replay", "swap sides", "super over"]:
+	for key in ["shot", "run button", "stance", "field", "replay", "swap sides", "super over", "two players"]:
 		if not used.get(key, false):
 			printerr("SMOKE missing " + key)
 			quit(1)

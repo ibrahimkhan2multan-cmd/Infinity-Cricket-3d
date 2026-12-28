@@ -4,19 +4,37 @@ const Tournament = preload("res://scripts/core/tournament.gd")
 const TeamData = preload("res://scripts/core/teams.gd")
 const MatchState = preload("res://scripts/core/match_state.gd")
 const AI = preload("res://scripts/core/ai.gd")
+const Stats = preload("res://scripts/core/stats.gd")
 
 const MATCH_SAVE := "user://match.save"
 const CUP_SAVE := "user://tournament.save"
+const CAREER_SAVE := "user://career.save"
 
 var main: Node
-var cup := {}
+var slot := "cup"       # which competition is on screen: "cup" or "career"
+var cups := {"cup": {}, "career": {}}
+var career := {}        # the career record; its current season is cups.career
+var cup: Dictionary:
+	get:
+		return cups[slot]
+	set(value):
+		cups[slot] = value
 var rng := RandomNumberGenerator.new()
 var kind := "league"
 
 func setup(owner_main: Node) -> void:
 	main = owner_main
 	rng.randomize()
-	cup = _read(CUP_SAVE)
+	cups.cup = _read(CUP_SAVE)
+	career = _read(CAREER_SAVE)
+	cups.career = career.get("cup", {})
+
+func _save_cup() -> void:
+	if slot == "cup":
+		_write(CUP_SAVE, cup)
+	else:
+		career.cup = cup
+		_write(CAREER_SAVE, career)
 
 static func _read(path: String) -> Dictionary:
 	if not FileAccess.file_exists(path):
@@ -56,9 +74,14 @@ func track(game: Node, info: Dictionary) -> void:
 	game.finished.connect(func(_result):
 		_delete(MATCH_SAVE)
 		if info.has("fixture"):
+			slot = info.get("slot", "cup")
+			if slot == "career":
+				Stats.add(career, game.state, game.my_team)
 			Tournament.record(cup, info.fixture, game.state)
 			Tournament.advance(cup, _names(), rng)
-			_write(CUP_SAVE, cup))
+			if slot == "career" and cup.champion == cup.user:
+				career.titles += 1
+			_save_cup())
 
 func resume() -> void:
 	var data := _read(MATCH_SAVE)
@@ -77,6 +100,7 @@ func _open(config: Dictionary, info: Dictionary, state: Dictionary) -> void:
 	main.hud.quit_requested.connect(func():
 		main.stop()
 		if info.has("fixture"):
+			slot = info.get("slot", "cup")
 			_show_cup()
 		else:
 			main.show_main())
@@ -99,6 +123,7 @@ func _text(box: Container, text: String, size := 22) -> Label:
 	return l
 
 func show_tournament() -> void:
+	slot = "cup"
 	if not cup.is_empty():
 		_show_cup()
 		return
@@ -113,7 +138,7 @@ func show_tournament() -> void:
 	main._button(box, "Start", func():
 		cup = Tournament.create(kind, main.opts.team, main.opts.overs, main.opts.difficulty, rng)
 		Tournament.advance(cup, _names(), rng)
-		_write(CUP_SAVE, cup)
+		_save_cup()
 		_show_cup())
 	main._button(box, "Back", main.show_main)
 
@@ -128,7 +153,13 @@ func _table_text(group: int) -> String:
 
 func _show_cup() -> void:
 	var names := _names()
-	var box: VBoxContainer = main._screen("World Cup" if cup.kind == "worldcup" else "Tournament")
+	var title := "World Cup" if cup.kind == "worldcup" else "Tournament"
+	if slot == "career":
+		title = "Career: season %d" % career.season
+	var box: VBoxContainer = main._screen(title)
+	if slot == "career":
+		_text(box, "%s   Played %d  Won %d  Lost %d  Tied %d   Titles %d   %s" % [names[cup.user], career.played,
+			career.won, career.lost, career.tied, career.titles, AI.LEVELS[cup.difficulty]], 18)
 	var tables := HBoxContainer.new()
 	tables.add_theme_constant_override("separation", 40)
 	tables.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -147,13 +178,93 @@ func _show_cup() -> void:
 		var other: int = f.b if f.a == cup.user else f.a
 		main._button(box, "Play %s: v %s" % [{"group": "next match", "semi": "semi-final", "final": "THE FINAL"}[f.stage], names[other]],
 			func(): _play(next))
-	main._button(box, "End this competition" if cup.champion < 0 else "Clear and start again", func():
-		cup = {}
-		_delete(CUP_SAVE)
-		if _read(MATCH_SAVE).get("info", {}).has("fixture"):
-			_delete(MATCH_SAVE)
-		show_tournament())
+	# Side by side, so the screen still fits under a long points table.
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 12)
+	box.add_child(row)
+	var buttons: Array[Button] = []
+	if slot == "cup":
+		buttons.append(main._button(row, "End this competition" if cup.champion < 0 else "Clear and start again", func():
+			_drop_fixture_save()
+			cup = {}
+			_delete(CUP_SAVE)
+			show_tournament()))
+	else:
+		if cup.champion >= 0:
+			main._button(box, "Start season %d" % (career.season + 1), next_season)
+			box.move_child(box.get_child(box.get_child_count() - 1), row.get_index())
+		buttons.append(main._button(row, "Player statistics", show_stats))
+		buttons.append(main._button(row, "Retire", _confirm_retire))
+	buttons.append(main._button(row, "Back", main.show_main))
+	for button in buttons:
+		button.custom_minimum_size.x = 300
+
+## A half-played match of the competition being removed must not come back.
+func _drop_fixture_save() -> void:
+	var info: Dictionary = _read(MATCH_SAVE).get("info", {})
+	if info.has("fixture") and info.get("slot", "cup") == slot:
+		_delete(MATCH_SAVE)
+
+# ---- Career ----
+
+func show_career() -> void:
+	slot = "career"
+	if not career.is_empty():
+		_show_cup()
+		return
+	var box: VBoxContainer = main._screen("New career")
+	_text(box, "Lead one team season after season. Win the title and the next season is harder.\nPlayer statistics are kept for every match you play.", 20)
+	main._option(box, "team", "Your team", range(main.TEAMS.size()), _names())
+	main._overs_row(box)
+	main._option(box, "difficulty", "Starting difficulty", [0, 1, 2], AI.LEVELS)
+	main._button(box, "Start career", func():
+		slot = "career"
+		career = {"season": 1, "played": 0, "won": 0, "lost": 0, "tied": 0, "titles": 0, "stats": {}}
+		cup = Tournament.create("league", main.opts.team, main.opts.overs, main.opts.difficulty, rng)
+		Tournament.advance(cup, _names(), rng)
+		_save_cup()
+		_show_cup())
 	main._button(box, "Back", main.show_main)
+
+func next_season() -> void:
+	slot = "career"
+	var harder: int = cup.difficulty + (1 if cup.champion == cup.user else 0)
+	career.season += 1
+	cup = Tournament.create("league", cup.user, cup.overs, mini(harder, 2), rng)
+	Tournament.advance(cup, _names(), rng)
+	_save_cup()
+	_show_cup()
+
+func _confirm_retire() -> void:
+	var box: VBoxContainer = main._screen("Retire?")
+	_text(box, "The career record and statistics will be deleted.")
+	main._button(box, "Yes, delete it", func():
+		slot = "career"
+		_drop_fixture_save()
+		career = {}
+		cup = {}
+		_delete(CAREER_SAVE)
+		main.show_main())
+	main._button(box, "Keep playing", show_career)
+
+func show_stats() -> void:
+	slot = "career"
+	var box: VBoxContainer = main._screen("Player statistics")
+	var grid := GridContainer.new()
+	grid.columns = 8
+	grid.add_theme_constant_override("h_separation", 24)
+	box.add_child(grid)
+	for head in ["Player", "Inns", "Runs", "Best", "Average", "Strike rate", "Wickets", "Economy"]:
+		_text(grid, head, 18)
+	for i in 11:
+		var p: Dictionary = career.stats.get(i, Stats.blank_player())
+		for value in [main.TEAMS[cup.user].players[i], str(p.inns), str(p.runs), str(p.best),
+				"%.1f" % (float(p.runs) / p.outs) if p.outs > 0 else "-",
+				"%.0f" % (p.runs * 100.0 / p.balls) if p.balls > 0 else "-",
+				str(p.wickets), "%.1f" % (p.conceded * 6.0 / p.bowled) if p.bowled > 0 else "-"]:
+			_text(grid, value, 18)
+	main._button(box, "Back", show_career)
 
 func _play(index: int) -> void:
 	var f: Dictionary = cup.fixtures[index]
@@ -163,7 +274,7 @@ func _play(index: int) -> void:
 		"teams": [main.TEAMS[f.a].duplicate(true), main.TEAMS[f.b].duplicate(true)]}
 	# teams[0] is always fixture side a; my_team says which one the player controls.
 	config.my_team = 0 if f.a == cup.user else 1
-	_open(config, {"fixture": index}, {})
+	_open(config, {"fixture": index, "slot": slot}, {})
 
 # ---- Team editor ----
 

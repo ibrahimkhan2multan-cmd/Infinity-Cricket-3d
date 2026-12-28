@@ -31,6 +31,7 @@ var cam_mode := 0
 var auto_play := false   # used by tests and the screenshot tool
 var my_team := 0         # which of cfg.teams the player on this phone controls
 var is_lan := false
+var armed := -1.0         # two players: the bowler's accuracy, held until the batter is ready
 
 var stadium: Node3D
 var cam: Camera3D
@@ -98,6 +99,16 @@ func _ready() -> void:
 
 func user_batting() -> bool:
 	return state.batting_team() == my_team
+
+## Two people on one phone control both sides.
+func shared() -> bool:
+	return cfg.get("local2", false)
+
+func human_bats() -> bool:
+	return shared() or user_batting()
+
+func human_bowls() -> bool:
+	return shared() or not user_batting()
 
 func _person(team: int, role: String, number: int) -> Node3D:
 	var t: Dictionary = cfg.teams[team]
@@ -176,13 +187,13 @@ func _sync_bowler() -> void:
 	var type: int = MatchState.BOWLERS[state.current().bowler]
 	if type != bowler_type or not variation in Delivery.VARIATIONS[type] or aim == Vector2.ZERO:
 		choose_bowler(type, "")
-	if fresh and user_batting() and not is_lan:
+	if fresh and not human_bowls() and not is_lan:
 		around = rng.randf() < 0.3
 		ai_field = Fielding.PRESETS[rng.randi() % 3]
 
 ## Change bowler. Only possible before the over starts (any time in practice).
 func next_bowler() -> void:
-	if phase != S.WAIT or user_batting():
+	if phase != S.WAIT or not human_bowls() or armed >= 0.0:
 		return
 	var list := state.eligible()
 	var at: int = list.find(state.current().bowler)
@@ -238,7 +249,7 @@ func _place_fielder(i: int) -> void:
 
 func _set_field() -> void:
 	var spin := bowler_type >= 2
-	if user_batting():
+	if not human_bowls():
 		field = Fielding.make_field(spin, ai_field, hand())
 	else:
 		field = Fielding.make_field(spin, field_preset if field_preset != "Custom" else "Balanced", hand(),
@@ -263,7 +274,7 @@ func _place_batters() -> void:
 
 ## Change-sides controls. All only act between balls.
 func toggle_stance() -> void:
-	if phase != S.WAIT or not user_batting():
+	if phase != S.WAIT or not human_bats():
 		return
 	state.striker().hand = -hand()
 	_set_field()
@@ -271,7 +282,7 @@ func toggle_stance() -> void:
 	changed.emit()
 
 func toggle_around() -> void:
-	if phase != S.WAIT or user_batting():
+	if phase != S.WAIT or not human_bowls() or armed >= 0.0:
 		return
 	around = not around
 	_ready_ball()
@@ -315,6 +326,7 @@ func start_ball(accuracy := -1.0) -> void:
 	var bowled: int = MatchState.figures(state.current(), state.current().bowler).balls
 	var fatigue := minf(bowled * 0.004, 0.2)
 	error = (accuracy if accuracy >= 0.0 else 0.25) + fatigue
+	armed = -1.0
 	bowler.position.z = _runup_start()
 	bowler.play("")
 	phase = S.RUNUP
@@ -323,22 +335,23 @@ func start_ball(accuracy := -1.0) -> void:
 
 ## The batter's touch. Only the first one per ball counts.
 func swing(style: String, direction: float) -> void:
-	if not user_batting() or phase != S.FLIGHT or not shot_input.is_empty():
+	if not human_bats() or phase != S.FLIGHT or not shot_input.is_empty():
 		return
 	shot_input = {"style": style, "aim": direction, "press": clock}
 	batter.shot_style = style
 	batter.play("shot")
 
 func _release() -> void:
-	if user_batting():
+	if not human_bowls():
 		delivery = AI.bowl(bowler_type, cfg.difficulty, rng, hand(), around)
 	else:
 		delivery = Delivery.create(bowler_type, variation, aim, clampf(error, 0.0, 1.0), rng, hand(), around)
+	if not human_bats():
 		var chasing: bool = state.current().free_hit or (state.innings == 1
 			and state.target() - state.current().runs > (state.overs * 6 - state.current().balls) * 1.2)
 		var plan := AI.bat(delivery, cfg.difficulty, chasing, rng)
 		shot_input = plan if plan.style != "" else {"style": "", "aim": 0.0, "press": -1.0}
-	var looseness: float = [0.3, 0.2, 0.12][cfg.difficulty] if user_batting() else clampf(error, 0.0, 1.0)
+	var looseness: float = [0.3, 0.2, 0.12][cfg.difficulty] if not human_bowls() else clampf(error, 0.0, 1.0)
 	delivery.noball = Rules.is_no_ball(delivery, looseness, rng)
 	if delivery.noball:
 		message.emit("NO BALL", "Free hit next ball")
@@ -349,8 +362,8 @@ func _release() -> void:
 
 func _decide() -> void:
 	var has := not shot_input.is_empty()
-	var skill: float = [1.45, 1.1, 0.85][cfg.difficulty] if user_batting() else 1.0
-	var catching: float = [0.7, 0.82, 0.92][cfg.difficulty] if user_batting() else 0.85
+	var skill: float = [1.45, 1.1, 0.85][cfg.difficulty] if human_bats() else 1.0
+	var catching: float = [0.7, 0.82, 0.92][cfg.difficulty] if human_bats() else 0.85
 	outcome = Rules.play(delivery, shot_input.get("style", "") if has else "", shot_input.get("aim", 0.0),
 		shot_input.get("press", -1.0), skill, catching, field, rng, state.current().free_hit)
 	last_ball = {"delivery": delivery, "outcome": outcome, "shot": shot_input.duplicate(),
@@ -382,7 +395,7 @@ func _update_throw() -> void:
 	var f: Dictionary = outcome.field
 	if clock > f.time + 0.35:
 		return
-	var choice: int = throw_choice if not user_batting() else 0
+	var choice: int = throw_choice if human_bowls() else 0
 	if replaying:
 		choice = last_ball.choice
 	throw_end = [Fielding.nearest_end(f), -1, 1][choice]
@@ -401,7 +414,7 @@ func can_run() -> bool:
 	return phase == S.PLAY and not replaying and running != null and not running.dead
 
 func _record(what: String) -> void:
-	if not can_run() or not user_batting():
+	if not can_run() or not human_bats():
 		return
 	# A tap takes effect from the next frame, so it is stamped just after this one.
 	last_ball.events.append([clock + 0.001, what])
@@ -414,7 +427,7 @@ func _step_running(delta: float) -> void:
 		while not run_events.is_empty() and run_events[0][0] <= clock:
 			var event: Array = run_events.pop_front()
 			running.call_run() if event[1] == "run" else running.turn_back()
-	elif not user_batting() or auto_play:
+	elif not human_bats() or auto_play:
 		var before: bool = running.active
 		running.think(clock, throw_at, run_margin)
 		if running.active and not before:
@@ -442,7 +455,7 @@ func _process(delta: float) -> void:
 			if clock > (1.2 if auto_play else 2.2):
 				_next_ball()
 	ball.scale = Vector3.ONE * (2.4 if phase == S.PLAY and not outcome.field.is_empty() else 1.0)
-	marker.visible = phase == S.WAIT and not user_batting()
+	marker.visible = phase == S.WAIT and human_bowls() and armed < 0.0
 	marker.position = Vector3(aim.x, 0.03, aim.y)
 	_camera(delta)
 
@@ -465,7 +478,7 @@ func _flight() -> void:
 	if not bounced and delivery.bounce >= 0 and clock >= delivery.bounce * Physics.STEP:
 		bounced = true
 		sfx.play("bounce")
-	if not user_batting() and shot_input.press >= 0.0 and clock >= shot_input.press and batter.action != "shot":
+	if not human_bats() and shot_input.press >= 0.0 and clock >= shot_input.press and batter.action != "shot":
 		batter.shot_style = shot_input.style
 		batter.play("shot")
 	var arrive: float = delivery.arrive
@@ -680,7 +693,7 @@ func _camera(delta: float) -> void:
 	var mode := cam_mode
 	var live := phase == S.PLAY or (phase == S.RESULT and not outcome.is_empty())
 	if mode == 0:
-		mode = 2 if user_batting() else 1
+		mode = 2 if (user_batting() if not shared() else phase != S.WAIT or armed >= 0.0) else 1
 		if replaying:
 			mode = 4
 	var pos := Vector3(1.0, 4.2, 17.0)

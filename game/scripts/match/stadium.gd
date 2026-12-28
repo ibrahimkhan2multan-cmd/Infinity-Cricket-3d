@@ -65,7 +65,7 @@ func break_stumps(broken: bool, end := 0) -> void:
 ## Light drizzle around the pitch. It changes the look, not the ball.
 func _rain(quality: int) -> void:
 	var p := CPUParticles3D.new()
-	p.amount = [250, 600, 1100][quality]
+	p.amount = [250, 600, 1100, 1800][quality]
 	p.lifetime = 0.9
 	p.preprocess = 0.9
 	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
@@ -105,7 +105,9 @@ func _sky(night: bool, quality: int, weather := 0) -> void:
 	if weather > 0:
 		sun.light_energy *= 0.6
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL if quality < 2 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun.directional_shadow_max_distance = 50.0
+	if quality == 3:
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_max_distance = 80.0 if quality == 3 else 50.0
 	add_child(sun)
 
 func _boards() -> void:
@@ -135,7 +137,7 @@ func _stands(quality: int) -> void:
 			Mat.node(seg, Mat.box(Vector3(14.0, 1.4, 2.6)), Color("5a6072") if tier % 2 else Color("474d5e"),
 				Vector3(0, 0.7 + tier * 1.4, -tier * 2.6), false)
 		Mat.node(seg, Mat.box(Vector3(14.0, 0.3, 6.0)), Color("23283a"), Vector3(0, 11.5, -12.0), false)
-	var count: int = [500, 1800, 3600][quality]
+	var count: int = [500, 1800, 3600, 7000][quality]
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true

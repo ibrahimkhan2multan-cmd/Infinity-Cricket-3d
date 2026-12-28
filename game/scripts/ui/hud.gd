@@ -20,6 +20,8 @@ var pad: Control
 var shots: Array[Control] = []
 var runs: Array[Control] = []
 var run_guard := 0.0
+var arm_guard := 0.0
+var fps_label: Label
 var stance_button: Button
 var side_button: Button
 var field_button: Button
@@ -220,7 +222,7 @@ func refresh() -> void:
 		score.text += "   FREE HIT"
 	pad.queue_redraw()
 	var waiting: bool = m.phase == m.S.WAIT
-	var batting: bool = m.user_batting()
+	var batting: bool = _batting()
 	bat_ui.visible = batting
 	bowl_ui.visible = not batting and waiting
 	meter.visible = meter_on
@@ -232,6 +234,9 @@ func refresh() -> void:
 	replay_button.visible = waiting and not m.last_ball.is_empty() and not m.is_lan
 	stance_button.visible = batting and waiting
 	stance_button.text = "Stance: %s-hand" % ("Right" if m.hand() > 0 else "Left")
+	if m.shared():
+		# The bowling controls sit along the bottom, so the stance button moves up.
+		_place(stance_button, Control.PRESET_CENTER_LEFT, Vector2(20, -20), Vector2(290, 64))
 	side_button.visible = not batting and waiting
 	side_button.text = "Round wicket" if m.around else "Over wicket"
 	field_button.visible = not batting and waiting
@@ -247,6 +252,11 @@ func refresh() -> void:
 			help.text = "You are batting. Wait for the bowler, then set your wheel and time the shot"
 		else:
 			help.text = "You are bowling. Drag to aim, BOWL, then stop the needle in the green"
+	if m.shared() and waiting:
+		if batting:
+			help.text = "BATTER: set your wheel, then tap the pitch when ready"
+		else:
+			help.text = "BOWLER (batter look away): drag to aim, BOWL, stop the needle"
 	if st.practice and waiting:
 		info.text += "\nPractice: wickets do not end the session"
 
@@ -276,8 +286,24 @@ func _bowl_pressed() -> void:
 	else:
 		meter_on = false
 		bowl_button.text = "BOWL"
-		m.start_ball(absf(_needle() - 0.5) * 2.0)
+		var accuracy := absf(_needle() - 0.5) * 2.0
+		if m.shared():
+			m.armed = accuracy   # the batter starts the ball
+			arm_guard = 0.6
+		else:
+			m.start_ball(accuracy)
 	refresh()
+
+## Whether the controls on screen are the batter's.
+func _batting() -> bool:
+	if m.shared():
+		return m.armed >= 0.0 or m.phase != m.S.WAIT
+	return m.user_batting()
+
+func show_fps(on: bool) -> void:
+	if on and fps_label == null:
+		fps_label = _label(self, 20, HORIZONTAL_ALIGNMENT_RIGHT)
+		_place(fps_label, Control.PRESET_TOP_RIGHT, Vector2(-24, 82), Vector2(160, 28))
 
 func _needle() -> float:
 	return pingpong(meter_t * 1.1, 1.0)
@@ -308,7 +334,7 @@ func _input(event: InputEvent) -> void:
 		return
 	if event is InputEventScreenTouch or event is InputEventScreenDrag:
 		var p: Vector2 = event.position
-		if m.user_batting():
+		if _batting():
 			# RUN and GO BACK replace the shot buttons while the ball is in the field.
 			var running_now: bool = runs[0].visible
 			if running_now and event is InputEventScreenTouch and event.pressed:
@@ -338,15 +364,16 @@ func _input(event: InputEvent) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if overlay != null or m == null:
 		return
-	if m.user_batting():
-		if event is InputEventScreenTouch and event.pressed and m.phase == m.S.WAIT:
-			m.start_ball()
+	if _batting():
+		if event is InputEventScreenTouch and event.pressed and m.phase == m.S.WAIT and arm_guard <= 0.0:
+			m.start_ball(m.armed)
+			refresh()
 	elif (event is InputEventScreenTouch and event.pressed) or event is InputEventScreenDrag:
 		m.aim_at(event.position)
 
 func _process(delta: float) -> void:
 	if m != null:
-		var live: bool = m.user_batting() and m.can_run()
+		var live: bool = m.human_bats() and m.can_run()
 		if live != runs[0].visible:
 			# A short guard so a late shot tap does not start a run.
 			run_guard = 0.35
@@ -355,6 +382,9 @@ func _process(delta: float) -> void:
 			for b in shots:
 				b.visible = not live
 		run_guard -= delta
+	arm_guard -= delta
+	if fps_label != null:
+		fps_label.text = "%d FPS" % Engine.get_frames_per_second()
 	if meter_on:
 		meter_t += delta
 		meter.queue_redraw()
@@ -403,8 +433,8 @@ func _pause() -> void:
 		_button(box, "Switch to %s" % ("bowling" if m.user_batting() else "batting"), func():
 			_close()
 			m.swap_sides(), Vector2(360, 64))
-	_button(box, "Sound: on" if m.sfx.volume > 0 else "Sound: off", func():
-		m.sfx.volume = 0.0 if m.sfx.volume > 0 else 0.8
+	_button(box, "Sound: off" if m.sfx.muted else "Sound: on", func():
+		m.sfx.muted = not m.sfx.muted
 		_close(), Vector2(360, 72))
 	_button(box, "Quit to menu", func():
 		_close()

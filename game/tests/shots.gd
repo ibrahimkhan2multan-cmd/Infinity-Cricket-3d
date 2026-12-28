@@ -20,31 +20,32 @@ func _process(_d: float) -> bool:
 	match f:
 		10: main.show_main()
 		19: snap("1_main")
-		20: main.lobby.show_start()
-		39: snap("2_lan")
+		20: main.show_settings()
+		39: snap("2_settings")
 		40:
-			main.lobby._create_room()
-		59: snap("3_room")
-		60:
-			main.net.close()
-			main.modes.cup = Tournament.create("worldcup", 0, 2, 1, main.modes.rng)
-			Tournament.advance(main.modes.cup, main.modes._names(), main.modes.rng)
+			main.modes.slot = "career"
+			var m = main.modes
+			m.career = {"season": 1, "played": 0, "won": 0, "lost": 0, "tied": 0, "titles": 0, "stats": {}}
+			m.cup = Tournament.create("league", 0, 2, 1, m.rng)
+			Tournament.advance(m.cup, m._names(), m.rng)
+			m._show_cup()
+		59:
+			snap("3_career")
+			main.modes.cup.champion = 0
 			main.modes._show_cup()
-		79: snap("4_worldcup")
+		65: pass
+		79: snap("4_champion")
 		80:
-			main.modes.cup = {}
-			main.modes.show_teams(0)
-		99: snap("5_teams")
-		100:
-			main.show_setup(false)
-		119: snap("6_setup")
-		120:
-			main.opts.weather = 2
-			main.opts.night = true
+			main.opts.quality = 3
+			main.opts.show_fps = true
+			main._apply_settings()
+			main.show_setup(false, true)
 			main.start(true)
-		150:
-			main.game.start_ball()
-		238:
-			snap("7_rain_night")
-		240: quit(0)
+		99: snap("5_two_bowler")
+		100: main.hud._bowl_pressed()
+		102: main.hud._bowl_pressed()
+		119: snap("6_two_batter")
+		120: main.game.start_ball(main.game.armed)
+		158: snap("7_two_ball")
+		160: quit(0)
 	return false

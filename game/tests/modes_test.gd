@@ -3,6 +3,7 @@ extends SceneTree
 const Tournament = preload("res://scripts/core/tournament.gd")
 const Sim = preload("res://scripts/core/sim.gd")
 const TeamData = preload("res://scripts/core/teams.gd")
+const Stats = preload("res://scripts/core/stats.gd")
 
 var fails := 0
 var passes := 0
@@ -17,7 +18,7 @@ func check(ok: bool, what: String) -> void:
 		printerr("FAIL: " + what)
 
 func _initialize() -> void:
-	for path in ["user://match.save", "user://tournament.save", "user://teams.cfg"]:
+	for path in ["user://match.save", "user://tournament.save", "user://career.save", "user://teams.cfg"]:
 		if FileAccess.file_exists(path):
 			DirAccess.remove_absolute(path)
 	var rng := RandomNumberGenerator.new()
@@ -102,11 +103,91 @@ func _process(_d: float) -> bool:
 		check(not main.modes.has_saved_match(), "finished match is not offered again")
 		main.hud.quit_requested.emit()
 		check(main.game == null and main.menu != null, "back to the tournament screen")
+	if frames == 7:
+		_career()
+		_settings()
 	if frames > 8:
-		for path in ["user://match.save", "user://tournament.save", "user://teams.cfg", "user://settings.cfg"]:
+		for path in ["user://match.save", "user://tournament.save", "user://career.save", "user://teams.cfg", "user://settings.cfg"]:
 			if FileAccess.file_exists(path):
 				DirAccess.remove_absolute(path)
 		print("MODES: %d passed, %d failed" % [passes, fails])
 		quit(1 if fails else 0)
 		return true
 	return false
+
+func _finish_match() -> void:
+	var g = main.game
+	while not g.state.complete:
+		Sim.play_ball(g.state, 1, g.rng)
+	g.phase = g.S.RESULT
+	g._next_ball()
+
+func _career() -> void:
+	var modes = main.modes
+	main.opts.overs = 2
+	main.opts.team = 4
+	main.opts.difficulty = 0
+	modes.cups.career = {}
+	modes.career = {}
+	modes.show_career()
+	modes.slot = "career"
+	modes.career = {"season": 1, "played": 0, "won": 0, "lost": 0, "tied": 0, "titles": 0, "stats": {}}
+	modes.cup = Tournament.create("league", 4, 2, 0, modes.rng)
+	Tournament.advance(modes.cup, modes._names(), modes.rng)
+	var cup_before: String = var_to_str(modes.cups.cup)
+	var games := 0
+	while modes.cup.champion < 0 and games < 10:
+		modes._play(Tournament.next_user_fixture(modes.cup))
+		var mine: int = main.game.my_team
+		var state = main.game.state
+		_finish_match()
+		games += 1
+		var runs := 0
+		var s: Dictionary = (state.scores if state.history.is_empty() else state.history[0].scores)[0 if (state.batting_first if state.history.is_empty() else state.history[0].batting_first) == mine else 1]
+		for b in s.bats:
+			runs += b.r
+		check(runs == s.runs - s.extras + 0, "batters' runs add up to the total less extras (%d, %d, %d)" % [runs, s.runs, s.extras])
+		main.hud.quit_requested.emit()
+	var career: Dictionary = modes.career
+	check(career.played == games and career.won + career.lost + career.tied == games, "career record counts every match")
+	var total := 0
+	for i in career.stats:
+		total += career.stats[i].runs
+	check(total > 0, "player runs recorded")
+	check(var_to_str(modes.cups.cup) == cup_before, "career leaves the other tournament alone")
+	var reread: Dictionary = modes._read(modes.CAREER_SAVE)
+	check(reread.played == games and reread.cup.champion == modes.cup.champion, "career saved")
+	modes.show_stats()
+	modes.next_season()
+	check(modes.career.season == 2 and modes.cup.champion < 0, "second season starts")
+	# Two players on one phone: a saved match keeps that setting.
+	main.show_setup(false, true)
+	main.start(true)
+	check(main.game.human_bats() and main.game.human_bowls(), "both sides are people")
+	main.stop()
+	modes.resume()
+	check(main.game.shared(), "resumed as two players")
+	main.stop()
+	main.local2 = false
+
+func _settings() -> void:
+	for quality in 4:
+		main.opts.quality = quality
+		main._apply_settings()
+		main.show_setup(false)
+		main.start(true)
+		check(main.sfx._bed.playing, "crowd murmur plays in a match")
+		main.stop()
+		check(not main.sfx._bed.playing, "and stops outside it")
+	main.opts.crowd = 0
+	main._apply_settings()
+	main.start(true)
+	check(not main.sfx._bed.playing, "crowd volume off")
+	main.stop()
+	main.opts.fps = 30
+	main._apply_settings()
+	check(Engine.max_fps == 30, "frame limit applies")
+	main.opts.fps = 0
+	main.opts.quality = 1
+	main._apply_settings()
+	main.show_settings()

@@ -11,16 +11,19 @@ const Modes = preload("res://scripts/ui/modes.gd")
 const TeamData = preload("res://scripts/core/teams.gd")
 
 const SAVE := "user://settings.cfg"
-const QUALITY := ["Low", "Medium", "High"]
+const QUALITY := ["Low", "Medium", "High", "Ultra"]
+const LOUD := [0.0, 0.35, 0.7, 1.0]
+const LOUD_NAMES := ["Off", "Low", "Medium", "High"]
 
 var TEAMS: Array = TeamData.load_all()
-var opts := {"team": 0, "opponent": 1, "overs": 2, "difficulty": 1, "night": false, "super_over": true, "quality": 1, "sound": true, "player_name": "", "player_id": "", "weather": 0, "commentary": true}
+var opts := {"team": 0, "opponent": 1, "overs": 2, "difficulty": 1, "night": false, "super_over": true, "quality": 1, "effects": 2, "crowd": 2, "fps": 60, "show_fps": false, "resolution": 0.0, "player_name": "", "player_id": "", "weather": 0, "commentary": true}
 var sfx: Node
 var layer: CanvasLayer
 var menu: Control
 var game: Node3D
 var hud: Control
 var practice := false
+var local2 := false   # two people sharing this phone
 var net: Node
 var lobby: Node
 var modes: Node
@@ -51,6 +54,9 @@ func _load() -> void:
 	if f.load(SAVE) == OK:
 		for k in opts:
 			opts[k] = f.get_value("opts", k, opts[k])
+		if not f.get_value("opts", "sound", true):   # setting from before 0.5.0
+			opts.effects = 0
+			opts.crowd = 0
 
 func _save() -> void:
 	var f := ConfigFile.new()
@@ -59,10 +65,12 @@ func _save() -> void:
 	f.save(SAVE)
 
 func _apply_settings() -> void:
-	sfx.volume = 0.8 if opts.sound else 0.0
+	sfx.volume = LOUD[opts.effects]
+	sfx.set_crowd(LOUD[opts.crowd])
+	Engine.max_fps = opts.fps   # 0 leaves it to the screen
 	var vp := get_viewport()
-	vp.scaling_3d_scale = [0.67, 0.85, 1.0][opts.quality]
-	vp.msaa_3d = Viewport.MSAA_2X if opts.quality == 2 else Viewport.MSAA_DISABLED
+	vp.scaling_3d_scale = opts.resolution if opts.resolution > 0.0 else [0.67, 0.85, 1.0, 1.0][opts.quality]
+	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][opts.quality]
 
 func _screen(title: String) -> VBoxContainer:
 	if menu:
@@ -76,7 +84,7 @@ func _screen(title: String) -> VBoxContainer:
 	menu.add_child(center)
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 9)
+	box.add_theme_constant_override("separation", 7)
 	center.add_child(box)
 	var l := Label.new()
 	l.text = title
@@ -89,7 +97,7 @@ func _screen(title: String) -> VBoxContainer:
 func _button(box: Container, text: String, action: Callable) -> Button:
 	var b := Button.new()
 	b.text = text
-	b.custom_minimum_size = Vector2(460, 56)
+	b.custom_minimum_size = Vector2(460, 52)
 	b.pressed.connect(func():
 		sfx.play("click")
 		action.call())
@@ -138,26 +146,32 @@ func show_main() -> void:
 	if modes.has_saved_match():
 		_button(box, "Resume saved match", modes.resume)
 	_button(box, "Quick Match", func(): show_setup(false))
+	_button(box, "Career", modes.show_career)
 	_button(box, "Tournament / World Cup", modes.show_tournament)
 	_button(box, "Multiplayer (LAN)", lobby.show_start)
+	_button(box, "Two players, one phone", func(): show_setup(false, true))
 	_button(box, "Practice (nets)", func(): show_setup(true))
 	_button(box, "Settings", show_settings)
 	_button(box, "How to play", show_help)
 
-func show_setup(is_practice: bool) -> void:
+func show_setup(is_practice: bool, two_players := false) -> void:
 	practice = is_practice
-	var box := _screen("Practice" if practice else "Quick Match")
+	local2 = two_players
+	var box := _screen("Practice" if practice else ("Two players" if local2 else "Quick Match"))
 	var names := TEAMS.map(func(t): return t.name)
-	_option(box, "team", "Your team", range(TEAMS.size()), names)
-	_option(box, "opponent", "Opponent", range(TEAMS.size()), names)
+	_option(box, "team", "Player 1" if local2 else "Your team", range(TEAMS.size()), names)
+	_option(box, "opponent", "Player 2" if local2 else "Opponent", range(TEAMS.size()), names)
 	if not practice:
 		_overs_row(box)
-	_option(box, "difficulty", "Difficulty", [0, 1, 2], AI.LEVELS)
+	_option(box, "difficulty", "Fielding" if local2 else "Difficulty", [0, 1, 2], AI.LEVELS)
 	_option(box, "night", "Time", [false, true], ["Day", "Night"])
 	_option(box, "weather", "Weather", [0, 1, 2], ["Clear", "Overcast", "Rain"])
-	if not practice:
+	if not practice and not local2:
 		_option(box, "super_over", "Tie", [true, false], ["Super Over", "Stays a tie"])
-	if practice:
+	if local2:
+		_button(box, "Player 1 bats first", func(): start(true))
+		_button(box, "Player 2 bats first", func(): start(false))
+	elif practice:
 		_button(box, "Practise batting", func(): start(true))
 		_button(box, "Practise bowling", func(): start(false))
 	else:
@@ -181,10 +195,19 @@ func show_toss() -> void:
 
 func show_settings() -> void:
 	var box := _screen("Settings")
-	_option(box, "quality", "Graphics", [0, 1, 2], QUALITY)
-	_option(box, "sound", "Sound", [true, false], ["On", "Off"])
-	_option(box, "commentary", "Commentary text", [true, false], ["On", "Off"])
-	_button(box, "Edit teams and players", modes.show_teams)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("v_separation", 10)
+	box.add_child(grid)
+	_option(grid, "quality", "Graphics", [0, 1, 2, 3], QUALITY)
+	_option(grid, "resolution", "3D resolution", [0.0, 0.5, 0.67, 0.85, 1.0], ["Auto", "50%", "67%", "85%", "100%"])
+	_option(grid, "fps", "Frame rate limit", [30, 60, 0], ["30", "60", "Screen"])
+	_option(grid, "show_fps", "Show FPS", [false, true], ["Off", "On"])
+	_option(grid, "effects", "Effects volume", [0, 1, 2, 3], LOUD_NAMES)
+	_option(grid, "crowd", "Crowd volume", [0, 1, 2, 3], LOUD_NAMES)
+	_option(grid, "commentary", "Commentary text", [true, false], ["On", "Off"])
+	_button(grid, "Edit teams and players", modes.show_teams)
 	_button(box, "Back", show_main)
 
 func show_help() -> void:
@@ -201,7 +224,7 @@ func start(bat_first: bool) -> void:
 	if opponent == opts.team:
 		opponent = (opponent + 1) % TEAMS.size()
 	open_match(Match.new(), {"overs": opts.overs, "difficulty": opts.difficulty, "night": opts.night, "super_over": opts.super_over,
-		"quality": opts.quality, "weather": opts.weather, "commentary": opts.commentary, "practice": practice, "bat_first": bat_first, "teams": [TEAMS[opts.team], TEAMS[opponent]]})
+		"quality": opts.quality, "weather": opts.weather, "commentary": opts.commentary, "practice": practice, "local2": local2, "bat_first": bat_first, "teams": [TEAMS[opts.team], TEAMS[opponent]]})
 	if not practice:
 		modes.track(game, {})
 	hud.quit_requested.connect(func():
@@ -219,16 +242,20 @@ func open_match(match_node: Node3D, config: Dictionary) -> void:
 	game.sfx = sfx
 	game.setup(config)
 	add_child(game)
+	sfx.ambience(true)
 	hud = Hud.new()
 	hud.theme = UiTheme.make()
 	layer.add_child(hud)
 	hud.setup(game)
+	hud.show_fps(opts.show_fps)
 	if game.is_lan:
 		hud.quit_requested.connect(lobby.quit_match)
 		hud.restart_requested.connect(lobby.rematch)
 
 func stop() -> void:
 	get_tree().paused = false
+	sfx.ambience(false)
+	sfx.muted = false
 	if hud:
 		layer.remove_child(hud)
 		hud.queue_free()
