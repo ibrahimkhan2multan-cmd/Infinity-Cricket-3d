@@ -3,8 +3,6 @@ extends SceneTree
 var main: Node
 var f := 0
 var out := ""
-var stage := 0
-var wait := 0
 
 func _initialize() -> void:
 	out = OS.get_cmdline_user_args()[0]
@@ -14,53 +12,48 @@ func _initialize() -> void:
 func snap(name: String) -> void:
 	root.get_texture().get_image().save_png(out + "/" + name + ".png")
 
+func _ball(runs := 0, wicket := "", how := "") -> Dictionary:
+	return {"runs": runs, "extras": 0, "wicket": wicket, "how": how, "legal": true, "boundary": 0}
+
 func _process(_d: float) -> bool:
 	f += 1
-	wait += 1
+	# Frames are only drawn just before each screenshot; this needs --fixed-fps.
+	RenderingServer.render_loop_enabled = f % 20 >= 14
 	var g = main.game
-	match stage:
-		0:
-			if f == 10:
-				main.opts.night = false
-				main.start(true)
-				main.game.rng.seed = 5
-				stage = 1
-				wait = 0
-		1:
-			if wait == 40:
-				g.toggle_stance()
-			if wait == 70:
-				snap("1_left_hander")
-				g.toggle_stance()
-				g.start_ball()
-				stage = 2
-		2:
-			if g.phase == g.S.FLIGHT and g.shot_input.is_empty() and g.clock >= g.delivery.arrive - 0.12:
-				g.swing("drive", 35.0)
-			if g.can_run() and g.clock > 0.5 and not g.running.active and g.running.done == 0:
-				g.call_run()
-				wait = 0
-			elif g.running != null and g.running.active and wait == 30:
-				snap("2_running")
-				stage = 3
-			elif g.phase == g.S.WAIT:
-				g.start_ball()
-		3:
-			main.stop()
+	match f:
+		10: main.show_setup(false)
+		19: snap("1_setup")
+		20:
+			main.opts.overs = 20
 			main.start(false)
-			stage = 4
-			wait = 0
-		4:
-			if wait == 30:
-				g.toggle_around()
-			if wait == 90:
-				snap("3_bowling_round")
-				main.hud._edit_field()
-			if wait == 100:
-				snap("4_field_editor")
-				quit(0)
-				return true
-	if f > 3000:
-		quit(1)
-		return true
+		59:
+			snap("2_bowling")
+		60:
+			# A few overs of play, then open the scorecard.
+			var wickets := [3, 17, 29]
+			for i in 33:
+				g.state.ensure_bowler(g.rng)
+				g.state.apply(_ball(0, "Bowled", "b Zayan") if i in wickets else _ball([0, 1, 2, 4, 1, 0][i % 6]))
+			var nb := _ball(1)
+			nb.legal = false
+			nb.noball = true
+			nb.extras = 1
+			g.state.apply(nb)
+			g._ready_ball()
+		79: snap("3_free_hit")
+		80: main.hud._scorecard()
+		99: snap("4_scorecard")
+		100:
+			main.hud._close()
+			paused = false
+			main.opts.overs = 1
+			main.stop()
+			main.start(true)
+		110:
+			for i in 12:
+				g.state.apply(_ball(1))
+			g.phase = g.S.RESULT
+			g._next_ball()
+		119: snap("5_super_over")
+		120: quit(0)
 	return false

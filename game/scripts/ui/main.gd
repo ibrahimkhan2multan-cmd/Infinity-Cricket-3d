@@ -19,7 +19,7 @@ const TEAMS := [
 ]
 const QUALITY := ["Low", "Medium", "High"]
 
-var opts := {"team": 0, "opponent": 1, "overs": 2, "difficulty": 1, "night": false, "quality": 1, "sound": true}
+var opts := {"team": 0, "opponent": 1, "overs": 2, "difficulty": 1, "night": false, "super_over": true, "quality": 1, "sound": true}
 var sfx: Node
 var layer: CanvasLayer
 var menu: Control
@@ -97,6 +97,29 @@ func _option(box: Container, key: String, label: String, values: Array, names: A
 		_save()
 		_apply_settings())
 
+## The middle button steps through the usual lengths; - and + set any other.
+func _overs_row(box: Container) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	box.add_child(row)
+	var minus := _button(row, "-", func(): pass)
+	var value := _button(row, "", func(): pass)
+	var plus := _button(row, "+", func(): pass)
+	minus.custom_minimum_size.x = 90
+	plus.custom_minimum_size.x = 90
+	value.custom_minimum_size.x = 260
+	var change := func(overs: int):
+		opts.overs = clampi(overs, 1, 50)
+		value.text = "Overs:  %d" % opts.overs
+		_save()
+	change.call(opts.overs)
+	minus.pressed.connect(func(): change.call(opts.overs - 1))
+	plus.pressed.connect(func(): change.call(opts.overs + 1))
+	value.pressed.connect(func():
+		var usual := [2, 5, 10, 20, 50]
+		var higher := usual.filter(func(n): return n > opts.overs)
+		change.call(higher[0] if not higher.is_empty() else usual[0]))
+
 func show_main() -> void:
 	var box := _screen("INFINITY CRICKET")
 	_button(box, "Quick Match", func(): show_setup(false))
@@ -111,9 +134,11 @@ func show_setup(is_practice: bool) -> void:
 	_option(box, "team", "Your team", [0, 1, 2, 3], names)
 	_option(box, "opponent", "Opponent", [0, 1, 2, 3], names)
 	if not practice:
-		_option(box, "overs", "Overs", [2, 5, 10], ["2", "5", "10"])
+		_overs_row(box)
 	_option(box, "difficulty", "Difficulty", [0, 1, 2], AI.LEVELS)
 	_option(box, "night", "Time", [false, true], ["Day", "Night"])
+	if not practice:
+		_option(box, "super_over", "Tie", [true, false], ["Super Over", "Stays a tie"])
 	if practice:
 		_button(box, "Practise batting", func(): start(true))
 		_button(box, "Practise bowling", func(): start(false))
@@ -145,8 +170,9 @@ func show_settings() -> void:
 func show_help() -> void:
 	var box := _screen("How to play")
 	var l := Label.new()
-	l.text = "BATTING\nTap the pitch to face a ball. Point the wheel where you want to hit.\nTap DEFEND, SWEEP, STROKE or LOFT just as the ball reaches you.\nSWEEP toward OFF is a reverse sweep.\n\nRUNNING\nTap RUN after you hit. Tap it again for a second run. GO BACK cancels a risky one.\n\nBOWLING\nPick the bowler and delivery, drag on the pitch to aim,\npress BOWL, then STOP with the needle in the green.\nSet your field, bowl over or round the wicket, and choose where to throw."
+	l.text = "BATTING\nTap the pitch to face a ball. Point the wheel where you want to hit.\nTap DEFEND, SWEEP, STROKE or LOFT just as the ball reaches you.\nSWEEP toward OFF is a reverse sweep.\n\nRUNNING\nTap RUN after you hit. Tap it again for a second run. GO BACK cancels a risky one.\n\nBOWLING\nPick the bowler and delivery, drag on the pitch to aim,\npress BOWL, then STOP with the needle in the green.\nSet your field, bowl over or round the wicket, and choose where to throw.\n\nRULES\nNo-ball gives a free hit: only a run-out counts. Each bowler has an over limit\nand cannot bowl two overs running. LBW, stumpings, byes and leg byes apply."
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.add_theme_font_size_override("font_size", 20)
 	box.add_child(l)
 	_button(box, "Back", show_main)
 
@@ -159,7 +185,7 @@ func start(bat_first: bool) -> void:
 		menu = null
 	game = Match.new()
 	game.sfx = sfx
-	game.setup({"overs": opts.overs, "difficulty": opts.difficulty, "night": opts.night, "quality": opts.quality,
+	game.setup({"overs": opts.overs, "difficulty": opts.difficulty, "night": opts.night, "super_over": opts.super_over, "quality": opts.quality,
 		"practice": practice, "bat_first": bat_first, "teams": [TEAMS[opts.team], TEAMS[opponent]]})
 	add_child(game)
 	hud = Hud.new()

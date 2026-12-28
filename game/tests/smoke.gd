@@ -23,13 +23,36 @@ func tap(c: Control) -> void:
 	finger_down = c.get_global_rect().get_center()
 	touch(finger_down)
 
+## The scorecard must add up after a real match through the 3D scene.
+func tallies(st: RefCounted) -> void:
+	for inn in st.scores:
+		var runs := 0
+		var out := 0
+		for b in inn.bats:
+			runs += b.r
+			out += 1 if b.out != "" else 0
+		if runs + inn.extras != inn.runs or out != inn.wickets:
+			printerr("SMOKE scorecard mismatch: %d+%d/%d, %d out of %d" % [runs, inn.extras, inn.runs, out, inn.wickets])
+			quit(1)
+	print("  extras: ", st.scores.map(func(i): return [i.wides, i.noballs, i.byes, i.legbyes]))
+
 func _start() -> void:
-	main.opts.overs = 2
+	main.opts.overs = [2, 5, 1][matches]
 	main.start(matches % 2 == 0)
 	main.game.auto_play = true
+	if matches == 2:
+		# Force a tie so the Super Over runs through the real scene.
+		var g = main.game
+		for i in 12:
+			g.state.apply({"runs": 0, "extras": 0, "wicket": "", "legal": true, "boundary": 0})
+		assert(g.state.super_over == 1)
+		g.phase = g.S.RESULT
 	main.game.finished.connect(func(r):
 		var s = main.game.state.scores
+		tallies(main.game.state)
 		print("Match ", matches, ": ", r, "  ", s[0].runs, " v ", s[1].runs)
+		if matches == 2 and main.game.state.super_over >= 1 and main.game.shown_super >= 1:
+			used["super over"] = true
 		matches += 1)
 
 func _process(_delta: float) -> bool:
@@ -111,7 +134,7 @@ func _finish() -> bool:
 	if bowling and main.game.user_batting():
 		used["swap sides"] = true
 	print("Used: ", used.keys())
-	for key in ["shot", "run button", "stance", "field", "replay", "swap sides"]:
+	for key in ["shot", "run button", "stance", "field", "replay", "swap sides", "super over"]:
 		if not used.get(key, false):
 			printerr("SMOKE missing " + key)
 			quit(1)

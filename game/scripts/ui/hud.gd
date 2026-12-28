@@ -91,7 +91,7 @@ func setup(match_node: Node3D) -> void:
 	sub = _label(self, 26, HORIZONTAL_ALIGNMENT_CENTER)
 	_place(sub, Control.PRESET_CENTER_TOP, Vector2(0, 205), Vector2(1100, 40))
 	help = _label(self, 22, HORIZONTAL_ALIGNMENT_CENTER)
-	_place(help, Control.PRESET_CENTER_TOP, Vector2(0, 150), Vector2(900, 34))
+	_place(help, Control.PRESET_CENTER_TOP, Vector2(0, 262), Vector2(900, 34))
 
 	var top := HBoxContainer.new()
 	top.alignment = BoxContainer.ALIGNMENT_END
@@ -158,7 +158,7 @@ func setup(match_node: Node3D) -> void:
 	row.add_theme_constant_override("separation", 16)
 	bowl_ui.add_child(row)
 	_place(row, Control.PRESET_CENTER_BOTTOM, Vector2(0, -20), Vector2(900, 80))
-	type_button = _button(row, "", _next_type, Vector2(240, 76))
+	type_button = _button(row, "", func(): m.next_bowler(), Vector2(320, 76))
 	var_button = _button(row, "", _next_variation, Vector2(240, 76))
 	bowl_button = _button(row, "BOWL", _bowl_pressed, Vector2(260, 76))
 	meter = Control.new()
@@ -184,16 +184,29 @@ func refresh() -> void:
 	if not st.practice:
 		line += " / %d" % st.overs
 	if st.innings == 1:
-		line += "   Target %d (need %d off %d)" % [st.target(), maxi(st.target() - s.runs, 0), st.overs * 6 - s.balls]
+		var need: int = maxi(st.target() - s.runs, 0)
+		var left: int = st.overs * 6 - s.balls
+		line += "   Target %d (need %d off %d, RRR %.1f)" % [st.target(), need, left, need * 6.0 / maxi(left, 1)]
 	line += "\n" + _batter_line(s.striker, true) + "    " + _batter_line(s.non_striker, false)
+	if s.bowler >= 0:
+		var f: Dictionary = MatchState.figures(s, s.bowler)
+		line += "\nBowling: %s  %s-%d-%d" % [m.player_name(1 - st.batting_team(), s.bowler), MatchState.overs_text(f.balls), f.runs, f.wickets]
+		if not st.practice:
+			line += "  (max %d ov)" % st.max_overs_each()
 	info.text = line + "\nThis over: " + " ".join(s.over)
+	if st.super_over > 0:
+		score.text = "SUPER OVER  " + score.text
+	if s.free_hit:
+		score.text += "   FREE HIT"
 	pad.queue_redraw()
 	var waiting: bool = m.phase == m.S.WAIT
 	var batting: bool = m.user_batting()
 	bat_ui.visible = batting
 	bowl_ui.visible = not batting and waiting
 	meter.visible = meter_on
-	type_button.text = Delivery.BOWLERS[m.bowler_type]
+	if s.bowler >= 0:
+		type_button.text = "%s (%s)" % [m.player_name(1 - st.batting_team(), s.bowler), Delivery.BOWLERS[m.bowler_type]]
+	type_button.disabled = s.locked and not st.practice
 	var_button.text = m.variation
 	camera_button.text = "Cam: " + m.CAMERAS[m.cam_mode]
 	replay_button.visible = waiting and not m.last_ball.is_empty()
@@ -224,10 +237,6 @@ func _edit_field() -> void:
 		editor.queue_free()
 		m.set_field(preset, custom)
 		refresh())
-
-func _next_type() -> void:
-	m.choose_bowler((m.bowler_type + 1) % 4, "")
-	m._ready_ball()
 
 func _next_variation() -> void:
 	var list: Array = Delivery.VARIATIONS[m.bowler_type]
@@ -377,25 +386,39 @@ func _pause() -> void:
 		quit_requested.emit(), Vector2(360, 72))
 	get_tree().paused = true
 
-func _card(innings: int) -> String:
+func _card(pair: Array, first: int, innings: int) -> String:
 	var st: RefCounted = m.state
-	var team: int = st.batting_first if innings == 0 else 1 - st.batting_first
-	var s: Dictionary = st.scores[innings]
+	var team: int = first if innings == 0 else 1 - first
+	var s: Dictionary = pair[innings]
 	var text := "%s  %d/%d (%s)\n" % [st.names[team], s.runs, s.wickets, MatchState.overs_text(s.balls)]
 	for i in 11:
 		var bat: Dictionary = s.bats[i]
 		if bat.b > 0 or bat.out != "":
-			text += "%s   %d (%d)   %s\n" % [m.cfg.teams[team].players[i], bat.r, bat.b, bat.out if bat.out != "" else "not out"]
-	return text + "Extras %d" % s.extras
+			text += "%s  %d (%d)  %s\n" % [m.player_name(team, i), bat.r, bat.b, bat.out if bat.out != "" else "not out"]
+	text += "Extras %d (w %d, nb %d, b %d, lb %d)\n\nBowling  O-M-R-W\n" % [s.extras, s.wides, s.noballs, s.byes, s.legbyes]
+	for i in s.bowlers:
+		var f: Dictionary = s.bowlers[i]
+		text += "%s  %s-%d-%d-%d\n" % [m.player_name(1 - team, i), MatchState.overs_text(f.balls), f.maidens, f.runs, f.wickets]
+	return text
 
-func _scorecard() -> void:
-	var box := _dialog("Scorecard", "")
+## main_match shows the game that finished level before the super overs.
+func _scorecard(main_match := false) -> void:
+	var st: RefCounted = m.state
+	var pair: Array = st.history[0].scores if main_match else st.scores
+	var first: int = st.history[0].batting_first if main_match else st.batting_first
+	var box := _dialog("Main match" if main_match else "Scorecard", "")
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 60)
 	box.add_child(row)
-	for i in m.state.innings + 1:
-		_label(row, 20).text = _card(i)
-	_button(box, "Close", _close, Vector2(360, 64))
+	for i in (2 if main_match else st.innings + 1):
+		_label(row, 17).text = _card(pair, first, i)
+	if not st.history.is_empty() and not main_match:
+		_button(box, "Main match scorecard", func():
+			overlay.queue_free()
+			overlay = null
+			_scorecard(true), Vector2(360, 52))
+	var close := _button(box, "Close", _close, Vector2(360, 52))
+	close.name = "Close"
 	get_tree().paused = true
 
 func _show_result(result: String) -> void:
@@ -406,6 +429,9 @@ func _show_result(result: String) -> void:
 		var team: int = st.batting_first if i == 0 else 1 - st.batting_first
 		lines += "%s  %d/%d (%s)   4s: %d   6s: %d   Extras: %d\n" % [st.names[team], s.runs, s.wickets,
 			MatchState.overs_text(s.balls), s.fours, s.sixes, s.extras]
+	if not st.history.is_empty():
+		var main: Dictionary = st.history[0]
+		lines = "Main match tied on %d\nLast Super Over:\n%s" % [main.scores[0].runs, lines]
 	var box := _dialog(result, lines)
 	_button(box, "Scorecard", func():
 		overlay.queue_free()
@@ -416,5 +442,5 @@ func _show_result(result: String) -> void:
 
 func _scorecard_then_result(result: String) -> void:
 	_scorecard()
-	var close: Button = overlay.find_children("*", "Button", true, false)[0]
+	var close: Button = overlay.find_child("Close", true, false)
 	close.pressed.connect(func(): _show_result.call_deferred(result))

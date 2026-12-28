@@ -71,7 +71,7 @@ static func resolve(from: Vector3, vel: Vector3, field: Array[Vector2], catch_sk
 				res.fielder = f
 		res.time = maxf(res.time, REACT + near / SPEED)
 	var pick := Physics.at(pts, res.time)
-	var airborne: bool = best >= 0 and (bounce < 0 or best_i < bounce) and pick.y > 0.25
+	var airborne: bool = catch_skill >= 0.0 and best >= 0 and (bounce < 0 or best_i < bounce) and pick.y > 0.25
 	if airborne:
 		var stretch := field[best].distance_to(Vector2(pick.x, pick.z)) / maxf(SPEED * (res.time - REACT) + REACH, 0.1)
 		var chance := catch_skill * (1.0 if stretch < 0.7 else 0.7)

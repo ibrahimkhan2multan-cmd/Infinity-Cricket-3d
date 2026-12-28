@@ -99,6 +99,8 @@ func _process(delta: float) -> void:
 		"umpire_six": _arms_to(-3.1, 0.0)
 		"umpire_out":
 			arms[1].rotation = Vector3(-3.1, 0, 0)
+		"umpire_noball":
+			arms[0].rotation = Vector3(0, 0, -1.55)
 		"umpire_wide":
 			arms[0].rotation = Vector3(0, 0, -1.55)
 			arms[1].rotation = Vector3(0, 0, 1.55)
