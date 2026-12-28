@@ -36,6 +36,7 @@ var meter_on := false
 var meter_t := 0.0
 var overlay: Control
 var banner_time := 0.0
+var link_box: Control
 
 func _label(parent: Node, size: int, align := HORIZONTAL_ALIGNMENT_LEFT) -> Label:
 	var l := Label.new()
@@ -170,7 +171,26 @@ func setup(match_node: Node3D) -> void:
 	m.changed.connect(refresh)
 	m.message.connect(_show_message)
 	m.finished.connect(_show_result)
+	if m.is_lan:
+		m.link_changed.connect(_on_link)
 	refresh()
+
+## Covers the match while the other phone is away.
+func _on_link(up: bool) -> void:
+	if up:
+		if link_box != null:
+			link_box.queue_free()
+			link_box = null
+			overlay = null
+		refresh()
+		return
+	if overlay != null:
+		overlay.queue_free()
+		overlay = null
+	var text := "Waiting for the other player to rejoin." if m.hosting else "Trying to reconnect to the host..."
+	var box := _dialog("Connection lost", text + "\nThe unfinished ball will be bowled again.")
+	link_box = overlay
+	_button(box, "Leave match", func(): quit_requested.emit(), Vector2(360, 72))
 
 func _batter_line(index: int, star: bool) -> String:
 	var bat: Dictionary = m.state.current().bats[index]
@@ -209,7 +229,7 @@ func refresh() -> void:
 	type_button.disabled = s.locked and not st.practice
 	var_button.text = m.variation
 	camera_button.text = "Cam: " + m.CAMERAS[m.cam_mode]
-	replay_button.visible = waiting and not m.last_ball.is_empty()
+	replay_button.visible = waiting and not m.last_ball.is_empty() and not m.is_lan
 	stance_button.visible = batting and waiting
 	stance_button.text = "Stance: %s-hand" % ("Right" if m.hand() > 0 else "Left")
 	side_button.visible = not batting and waiting
@@ -222,6 +242,11 @@ func refresh() -> void:
 		help.text = "Tap the pitch for the next ball. Field: %s" % m.ai_field if waiting else ""
 	else:
 		help.text = "Drag on the pitch to aim, BOWL, then stop the needle in the green" if waiting else ""
+	if m.is_lan and waiting:
+		if batting:
+			help.text = "You are batting. Wait for the bowler, then set your wheel and time the shot"
+		else:
+			help.text = "You are bowling. Drag to aim, BOWL, then stop the needle in the green"
 	if st.practice and waiting:
 		info.text += "\nPractice: wickets do not end the session"
 
@@ -384,7 +409,7 @@ func _pause() -> void:
 	_button(box, "Quit to menu", func():
 		_close()
 		quit_requested.emit(), Vector2(360, 72))
-	get_tree().paused = true
+	get_tree().paused = not m.is_lan
 
 func _card(pair: Array, first: int, innings: int) -> String:
 	var st: RefCounted = m.state
@@ -419,7 +444,7 @@ func _scorecard(main_match := false) -> void:
 			_scorecard(true), Vector2(360, 52))
 	var close := _button(box, "Close", _close, Vector2(360, 52))
 	close.name = "Close"
-	get_tree().paused = true
+	get_tree().paused = not m.is_lan
 
 func _show_result(result: String) -> void:
 	var st: RefCounted = m.state
@@ -437,7 +462,8 @@ func _show_result(result: String) -> void:
 		overlay.queue_free()
 		overlay = null
 		_scorecard_then_result(result), Vector2(360, 72))
-	_button(box, "Play again", func(): restart_requested.emit(), Vector2(360, 72))
+	if not m.is_lan or m.hosting:
+		_button(box, "Play again", func(): restart_requested.emit(), Vector2(360, 72))
 	_button(box, "Main menu", func(): quit_requested.emit(), Vector2(360, 72))
 
 func _scorecard_then_result(result: String) -> void:

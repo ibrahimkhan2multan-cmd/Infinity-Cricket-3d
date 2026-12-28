@@ -28,6 +28,8 @@ var clock := 0.0
 var rng := RandomNumberGenerator.new()
 var cam_mode := 0
 var auto_play := false   # used by tests and the screenshot tool
+var my_team := 0         # which of cfg.teams the player on this phone controls
+var is_lan := false
 
 var stadium: Node3D
 var cam: Camera3D
@@ -93,7 +95,7 @@ func _ready() -> void:
 	_new_innings()
 
 func user_batting() -> bool:
-	return state.batting_team() == 0
+	return state.batting_team() == my_team
 
 func _person(team: int, role: String, number: int) -> Node3D:
 	var t: Dictionary = cfg.teams[team]
@@ -172,7 +174,7 @@ func _sync_bowler() -> void:
 	var type: int = MatchState.BOWLERS[state.current().bowler]
 	if type != bowler_type or not variation in Delivery.VARIATIONS[type] or aim == Vector2.ZERO:
 		choose_bowler(type, "")
-	if fresh and user_batting():
+	if fresh and user_batting() and not is_lan:
 		around = rng.randf() < 0.3
 		ai_field = Fielding.PRESETS[rng.randi() % 3]
 
@@ -585,6 +587,9 @@ func _finish_ball() -> void:
 			sub += "  |  Over. Batters change strike"
 		if state.current().free_hit:
 			sub += "  |  FREE HIT next"
+	_announce(sub)
+
+func _announce(sub: String) -> void:
 	message.emit(outcome.text, sub)
 	if outcome.wicket != "":
 		umpire.play("umpire_out")

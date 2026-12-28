@@ -251,3 +251,20 @@ func result() -> String:
 	if super_over > 0:
 		return names[batting_first] + " won" + suffix
 	return "%s won by %d run%s" % [names[batting_first], margin, "" if margin == 1 else "s"]
+
+# ---- Snapshots, for saving a match and for keeping two phones identical ----
+
+const SAVED := ["overs", "practice", "super_over_rule", "names", "batting_first", "innings", "scores",
+	"complete", "max_wickets", "super_over", "history"]
+
+func to_dict() -> Dictionary:
+	var d := {}
+	for key in SAVED:
+		var value = get(key)
+		d[key] = value.duplicate(true) if value is Array or value is Dictionary else value
+	return d
+
+func load_dict(d: Dictionary) -> void:
+	for key in SAVED:
+		var value = d[key]
+		set(key, value.duplicate(true) if value is Array or value is Dictionary else value)

@@ -68,3 +68,18 @@ func arrive(end: int) -> void:
 func think(now: float, throw_at: float, margin: float) -> void:
 	if not active and not dead and now > 0.4 and throw_at - now > LEG * SAFE + margin:
 		call_run()
+
+## The running at a given moment, rebuilt from the calls alone. Both phones get the same answer
+## from the same calls, however late a message arrived.
+static func replayed(events: Array, until: float) -> RefCounted:
+	var r: RefCounted = load("res://scripts/core/running.gd").new()
+	var t := 0.0
+	var next := 0
+	while t < until:
+		while next < events.size() and events[next][0] <= t:
+			r.call_run() if events[next][1] == "run" else r.turn_back()
+			next += 1
+		var dt := minf(1.0 / 60.0, until - t)
+		r.step(dt)
+		t += dt
+	return r

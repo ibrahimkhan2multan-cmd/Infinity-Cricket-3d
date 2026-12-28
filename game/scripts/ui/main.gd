@@ -5,6 +5,8 @@ const Hud = preload("res://scripts/ui/hud.gd")
 const Sfx = preload("res://scripts/match/sfx.gd")
 const UiTheme = preload("res://scripts/ui/theme.gd")
 const AI = preload("res://scripts/core/ai.gd")
+const Lan = preload("res://scripts/net/lan.gd")
+const Lobby = preload("res://scripts/ui/lobby.gd")
 
 const SAVE := "user://settings.cfg"
 const TEAMS := [
@@ -19,13 +21,15 @@ const TEAMS := [
 ]
 const QUALITY := ["Low", "Medium", "High"]
 
-var opts := {"team": 0, "opponent": 1, "overs": 2, "difficulty": 1, "night": false, "super_over": true, "quality": 1, "sound": true}
+var opts := {"team": 0, "opponent": 1, "overs": 2, "difficulty": 1, "night": false, "super_over": true, "quality": 1, "sound": true, "player_name": "", "player_id": ""}
 var sfx: Node
 var layer: CanvasLayer
 var menu: Control
 var game: Node3D
 var hud: Control
 var practice := false
+var net: Node
+var lobby: Node
 
 func _ready() -> void:
 	_load()
@@ -34,6 +38,15 @@ func _ready() -> void:
 	_apply_settings()
 	layer = CanvasLayer.new()
 	add_child(layer)
+	if opts.player_id == "":
+		opts.player_id = "%08x%08x" % [randi(), Time.get_ticks_usec()]
+		_save()
+	net = Lan.new()
+	net.name = "Lan"   # must match on both phones
+	add_child(net)
+	lobby = Lobby.new()
+	add_child(lobby)
+	lobby.setup(self)
 	show_main()
 
 func _load() -> void:
@@ -98,7 +111,7 @@ func _option(box: Container, key: String, label: String, values: Array, names: A
 		_apply_settings())
 
 ## The middle button steps through the usual lengths; - and + set any other.
-func _overs_row(box: Container) -> void:
+func _overs_row(box: Container, after := Callable()) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
 	box.add_child(row)
@@ -112,6 +125,8 @@ func _overs_row(box: Container) -> void:
 		opts.overs = clampi(overs, 1, 50)
 		value.text = "Overs:  %d" % opts.overs
 		_save()
+		if after.is_valid():
+			after.call()
 	change.call(opts.overs)
 	minus.pressed.connect(func(): change.call(opts.overs - 1))
 	plus.pressed.connect(func(): change.call(opts.overs + 1))
@@ -123,6 +138,7 @@ func _overs_row(box: Container) -> void:
 func show_main() -> void:
 	var box := _screen("INFINITY CRICKET")
 	_button(box, "Quick Match", func(): show_setup(false))
+	_button(box, "Multiplayer (LAN)", lobby.show_start)
 	_button(box, "Practice (nets)", func(): show_setup(true))
 	_button(box, "Settings", show_settings)
 	_button(box, "How to play", show_help)
@@ -180,18 +196,8 @@ func start(bat_first: bool) -> void:
 	var opponent: int = opts.opponent
 	if opponent == opts.team:
 		opponent = (opponent + 1) % TEAMS.size()
-	if menu:
-		menu.queue_free()
-		menu = null
-	game = Match.new()
-	game.sfx = sfx
-	game.setup({"overs": opts.overs, "difficulty": opts.difficulty, "night": opts.night, "super_over": opts.super_over, "quality": opts.quality,
-		"practice": practice, "bat_first": bat_first, "teams": [TEAMS[opts.team], TEAMS[opponent]]})
-	add_child(game)
-	hud = Hud.new()
-	hud.theme = UiTheme.make()
-	layer.add_child(hud)
-	hud.setup(game)
+	open_match(Match.new(), {"overs": opts.overs, "difficulty": opts.difficulty, "night": opts.night, "super_over": opts.super_over,
+		"quality": opts.quality, "practice": practice, "bat_first": bat_first, "teams": [TEAMS[opts.team], TEAMS[opponent]]})
 	hud.quit_requested.connect(func():
 		stop()
 		show_main())
@@ -199,12 +205,30 @@ func start(bat_first: bool) -> void:
 		stop()
 		start(bat_first))
 
+func open_match(match_node: Node3D, config: Dictionary) -> void:
+	if menu:
+		menu.queue_free()
+		menu = null
+	game = match_node
+	game.sfx = sfx
+	game.setup(config)
+	add_child(game)
+	hud = Hud.new()
+	hud.theme = UiTheme.make()
+	layer.add_child(hud)
+	hud.setup(game)
+	if game.is_lan:
+		hud.quit_requested.connect(lobby.quit_match)
+		hud.restart_requested.connect(lobby.rematch)
+
 func stop() -> void:
 	get_tree().paused = false
 	if hud:
+		layer.remove_child(hud)
 		hud.queue_free()
 		hud = null
 	if game:
+		remove_child(game)
 		game.queue_free()
 		game = null
 
