@@ -34,13 +34,10 @@ func snapshot() -> Dictionary:
 	return {"state": state.to_dict(), "ball": ball_no, "hand": 0}
 
 func restore(data: Dictionary) -> void:
-	state.load_dict(data.state)
 	ball_no = data.ball
-	shown_innings = state.innings
-	shown_super = state.super_over
 	peer_ready = -1
 	pending_bowl = {}
-	_new_innings()
+	restore_state(data.state)
 
 ## The other phone vanished: hold everything. The unfinished ball is not scored.
 func link_lost() -> void:

@@ -4,8 +4,10 @@ const Physics = preload("res://scripts/core/physics.gd")
 
 var stumps: Array[Node3D] = []   # [striker end, bowler end]
 
-func build(night: bool, quality: int) -> void:
-	_sky(night, quality)
+func build(night: bool, quality: int, weather := 0) -> void:
+	_sky(night, quality, weather)
+	if weather == 2:
+		_rain(quality)
 	var ground := PlaneMesh.new()
 	ground.size = Vector2(240, 240)
 	var g := Mat.node(self, ground, Color.WHITE, Vector3.ZERO, false)
@@ -60,13 +62,38 @@ func break_stumps(broken: bool, end := 0) -> void:
 			part.position += Vector3((i - 2) * 0.08, 0.3 if i >= 3 else 0.0, -0.18 * (1 if end == 0 else -1))
 		i += 1
 
-func _sky(night: bool, quality: int) -> void:
+## Light drizzle around the pitch. It changes the look, not the ball.
+func _rain(quality: int) -> void:
+	var p := CPUParticles3D.new()
+	p.amount = [250, 600, 1100][quality]
+	p.lifetime = 0.9
+	p.preprocess = 0.9
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	p.emission_box_extents = Vector3(28, 0.5, 34)
+	p.direction = Vector3(0.05, -1, 0)
+	p.spread = 2.0
+	p.gravity = Vector3.ZERO
+	p.initial_velocity_min = 17.0
+	p.initial_velocity_max = 21.0
+	p.position.y = 17.0
+	var drop := Mat.box(Vector3(0.012, 0.45, 0.012))
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.albedo_color = Color(0.8, 0.85, 1.0, 0.45)
+	drop.material = m
+	p.mesh = drop
+	add_child(p)
+
+func _sky(night: bool, quality: int, weather := 0) -> void:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Color("0a1024") if night else Color("8fc2ee")
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color("8894c0") if night else Color("cfe0f5")
 	env.ambient_light_energy = 0.6 if night else 0.65
+	if weather > 0:
+		env.background_color = env.background_color.lerp(Color("4a5058") if night else Color("9aa4ae"), 0.8)
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -74,7 +101,9 @@ func _sky(night: bool, quality: int) -> void:
 	sun.rotation_degrees = Vector3(-55, 35, 0)
 	sun.light_energy = 0.75 if night else 1.05
 	sun.light_color = Color("e6edff") if night else Color("fff1d6")
-	sun.shadow_enabled = quality > 0
+	sun.shadow_enabled = quality > 0 and weather == 0
+	if weather > 0:
+		sun.light_energy *= 0.6
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL if quality < 2 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_max_distance = 50.0
 	add_child(sun)

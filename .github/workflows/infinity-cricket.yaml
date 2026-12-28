@@ -32,12 +32,16 @@ jobs:
           unzip -ojq templates.tpz templates/android_debug.apk templates/android_release.apk templates/version.txt -d "$dir"
 
       - name: Run tests
+        shell: bash   # pipefail, so a failing test is not hidden by tee
         run: |
           "$RUNNER_TEMP/godot" --headless --path game --import
           "$RUNNER_TEMP/godot" --headless --path game -s tests/run_tests.gd 2>&1 | tee unit.log
           timeout 600 "$RUNNER_TEMP/godot" --headless --path game --fixed-fps 20 -s tests/smoke.gd 2>&1 | tee smoke.log
           grep -q "SMOKE OK" smoke.log
-          ! grep -q "SCRIPT ERROR" unit.log smoke.log
+          timeout 600 "$RUNNER_TEMP/godot" --headless --path game -s tests/modes_test.gd 2>&1 | tee modes.log
+          grep -q ", 0 failed" modes.log
+          (cd game && tests/lan_test.sh "$RUNNER_TEMP/godot") 2>&1 | tee lan.log
+          ! grep -q "SCRIPT ERROR" unit.log smoke.log modes.log
 
       - name: Configure Android export
         env:

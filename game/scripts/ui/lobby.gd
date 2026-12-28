@@ -253,7 +253,7 @@ func _start_match() -> void:
 		return
 	var host_bats := first == 1 or (first == 0 and randf() < 0.5)
 	config = {"overs": main.opts.overs, "difficulty": 1, "night": main.opts.night, "quality": main.opts.quality,
-		"practice": false, "super_over": true, "bat_first": host_bats,
+		"practice": false, "super_over": true, "commentary": main.opts.commentary, "bat_first": host_bats,
 		"teams": [main.TEAMS[host_team].duplicate(true), main.TEAMS[guest_team].duplicate(true)]}
 	if host_team == guest_team:
 		config.teams[1] = main.TEAMS[(guest_team + 1) % main.TEAMS.size()].duplicate(true)
@@ -265,11 +265,13 @@ func _start_match() -> void:
 func _begin(match_config: Dictionary, snapshot: Dictionary) -> void:
 	config = match_config
 	var local := config.duplicate(true)
-	local.quality = main.opts.quality   # graphics stay each phone's own choice
+	local.quality = main.opts.quality   # graphics and commentary stay each phone's own choice
+	local.commentary = main.opts.commentary
 	var game := MatchLan.new()
 	game.net = net
 	game.hosting = net.hosting
-	game.my_team = 0 if net.hosting else 1
+	local.my_team = 0 if net.hosting else 1
+	local.bat_first = config.bat_first if net.hosting else not config.bat_first
 	main.open_match(game, local)
 	if not snapshot.is_empty():
 		game.restore(snapshot)

@@ -90,9 +90,9 @@ func setup(match_node: Node3D) -> void:
 	banner = _label(self, 72, HORIZONTAL_ALIGNMENT_CENTER)
 	_place(banner, Control.PRESET_CENTER_TOP, Vector2(0, 110), Vector2(900, 90))
 	sub = _label(self, 26, HORIZONTAL_ALIGNMENT_CENTER)
-	_place(sub, Control.PRESET_CENTER_TOP, Vector2(0, 205), Vector2(1100, 40))
+	_place(sub, Control.PRESET_CENTER_TOP, Vector2(0, 222), Vector2(1100, 70))
 	help = _label(self, 22, HORIZONTAL_ALIGNMENT_CENTER)
-	_place(help, Control.PRESET_CENTER_TOP, Vector2(0, 262), Vector2(900, 34))
+	_place(help, Control.PRESET_CENTER_TOP, Vector2(0, 300), Vector2(900, 34))
 
 	var top := HBoxContainer.new()
 	top.alignment = BoxContainer.ALIGNMENT_END
@@ -447,6 +447,9 @@ func _scorecard(main_match := false) -> void:
 	get_tree().paused = not m.is_lan
 
 func _show_result(result: String) -> void:
+	if overlay != null:
+		overlay.queue_free()
+		overlay = null
 	var st: RefCounted = m.state
 	var lines := ""
 	for i in 2:
@@ -462,9 +465,9 @@ func _show_result(result: String) -> void:
 		overlay.queue_free()
 		overlay = null
 		_scorecard_then_result(result), Vector2(360, 72))
-	if not m.is_lan or m.hosting:
+	if (not m.is_lan or m.hosting) and not m.cfg.get("tournament", false):
 		_button(box, "Play again", func(): restart_requested.emit(), Vector2(360, 72))
-	_button(box, "Main menu", func(): quit_requested.emit(), Vector2(360, 72))
+	_button(box, m.cfg.get("done_label", "Main menu"), func(): quit_requested.emit(), Vector2(360, 72))
 
 func _scorecard_then_result(result: String) -> void:
 	_scorecard()

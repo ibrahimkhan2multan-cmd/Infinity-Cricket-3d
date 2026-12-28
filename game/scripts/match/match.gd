@@ -11,6 +11,7 @@ const Running = preload("res://scripts/core/running.gd")
 const Stadium = preload("res://scripts/match/stadium.gd")
 const Player = preload("res://scripts/match/player.gd")
 const Mat = preload("res://scripts/match/mat.gd")
+const Commentary = preload("res://scripts/core/commentary.gd")
 
 signal changed
 signal message(text: String, sub: String)
@@ -73,13 +74,14 @@ func setup(config: Dictionary) -> void:
 	state.practice = cfg.practice
 	state.super_over_rule = cfg.get("super_over", true)
 	state.names = [cfg.teams[0].name, cfg.teams[1].name]
-	state.batting_first = 0 if cfg.bat_first else 1
+	my_team = cfg.get("my_team", 0)
+	state.batting_first = my_team if cfg.bat_first else 1 - my_team
 	rng.randomize()
 
 func _ready() -> void:
 	stadium = Stadium.new()
 	add_child(stadium)
-	stadium.build(cfg.night, cfg.quality)
+	stadium.build(cfg.night, cfg.quality, cfg.get("weather", 0))
 	cam = Camera3D.new()
 	cam.far = 400.0
 	add_child(cam)
@@ -293,6 +295,13 @@ func swap_sides() -> void:
 	for i in state.scores.size():
 		state.scores[i] = MatchState._blank()
 	last_ball = {}
+	_new_innings()
+
+## Continue a saved match, or one being rejoined over the network.
+func restore_state(data: Dictionary) -> void:
+	state.load_dict(data)
+	shown_innings = state.innings
+	shown_super = state.super_over
 	_new_innings()
 
 func _runup_start() -> float:
@@ -590,6 +599,9 @@ func _finish_ball() -> void:
 	_announce(sub)
 
 func _announce(sub: String) -> void:
+	if cfg.get("commentary", true):
+		var s: Dictionary = state.current()
+		sub += "\n" + Commentary.line(outcome, s.balls + s.runs)
 	message.emit(outcome.text, sub)
 	if outcome.wicket != "":
 		umpire.play("umpire_out")

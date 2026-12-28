@@ -7,21 +7,14 @@ const UiTheme = preload("res://scripts/ui/theme.gd")
 const AI = preload("res://scripts/core/ai.gd")
 const Lan = preload("res://scripts/net/lan.gd")
 const Lobby = preload("res://scripts/ui/lobby.gd")
+const Modes = preload("res://scripts/ui/modes.gd")
+const TeamData = preload("res://scripts/core/teams.gd")
 
 const SAVE := "user://settings.cfg"
-const TEAMS := [
-	{"name": "Indus Falcons", "shirt": Color("0f7a48"), "trousers": Color("0a4a2c"),
-		"players": ["Zayan", "Rehan", "Faris", "Hamdan", "Ashar", "Taimur", "Noman", "Saqib", "Irfan", "Junaid", "Waleed"]},
-	{"name": "Coral Sharks", "shirt": Color("e0642a"), "trousers": Color("1d3557"),
-		"players": ["Marlow", "Keane", "Ruben", "Castell", "Dorsey", "Finch", "Orrin", "Pike", "Sellers", "Vance", "Yates"]},
-	{"name": "Northern Wolves", "shirt": Color("2a55c0"), "trousers": Color("16306e"),
-		"players": ["Anders", "Brandt", "Eskil", "Halvor", "Ivar", "Jorund", "Leif", "Magne", "Rurik", "Stellan", "Torben"]},
-	{"name": "Desert Kings", "shirt": Color("e2b318"), "trousers": Color("7a1f2b"),
-		"players": ["Arjun", "Devan", "Harith", "Kabir", "Lokesh", "Manav", "Nirav", "Ojas", "Pranav", "Rudra", "Tejas"]},
-]
 const QUALITY := ["Low", "Medium", "High"]
 
-var opts := {"team": 0, "opponent": 1, "overs": 2, "difficulty": 1, "night": false, "super_over": true, "quality": 1, "sound": true, "player_name": "", "player_id": ""}
+var TEAMS: Array = TeamData.load_all()
+var opts := {"team": 0, "opponent": 1, "overs": 2, "difficulty": 1, "night": false, "super_over": true, "quality": 1, "sound": true, "player_name": "", "player_id": "", "weather": 0, "commentary": true}
 var sfx: Node
 var layer: CanvasLayer
 var menu: Control
@@ -30,6 +23,7 @@ var hud: Control
 var practice := false
 var net: Node
 var lobby: Node
+var modes: Node
 
 func _ready() -> void:
 	_load()
@@ -47,6 +41,9 @@ func _ready() -> void:
 	lobby = Lobby.new()
 	add_child(lobby)
 	lobby.setup(self)
+	modes = Modes.new()
+	add_child(modes)
+	modes.setup(self)
 	show_main()
 
 func _load() -> void:
@@ -79,12 +76,12 @@ func _screen(title: String) -> VBoxContainer:
 	menu.add_child(center)
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 12)
+	box.add_theme_constant_override("separation", 9)
 	center.add_child(box)
 	var l := Label.new()
 	l.text = title
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	l.add_theme_font_size_override("font_size", 56)
+	l.add_theme_font_size_override("font_size", 44)
 	l.add_theme_color_override("font_color", Color("ffcc33"))
 	box.add_child(l)
 	return box
@@ -92,7 +89,7 @@ func _screen(title: String) -> VBoxContainer:
 func _button(box: Container, text: String, action: Callable) -> Button:
 	var b := Button.new()
 	b.text = text
-	b.custom_minimum_size = Vector2(460, 60)
+	b.custom_minimum_size = Vector2(460, 56)
 	b.pressed.connect(func():
 		sfx.play("click")
 		action.call())
@@ -113,6 +110,7 @@ func _option(box: Container, key: String, label: String, values: Array, names: A
 ## The middle button steps through the usual lengths; - and + set any other.
 func _overs_row(box: Container, after := Callable()) -> void:
 	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 10)
 	box.add_child(row)
 	var minus := _button(row, "-", func(): pass)
@@ -137,7 +135,10 @@ func _overs_row(box: Container, after := Callable()) -> void:
 
 func show_main() -> void:
 	var box := _screen("INFINITY CRICKET")
+	if modes.has_saved_match():
+		_button(box, "Resume saved match", modes.resume)
 	_button(box, "Quick Match", func(): show_setup(false))
+	_button(box, "Tournament / World Cup", modes.show_tournament)
 	_button(box, "Multiplayer (LAN)", lobby.show_start)
 	_button(box, "Practice (nets)", func(): show_setup(true))
 	_button(box, "Settings", show_settings)
@@ -147,12 +148,13 @@ func show_setup(is_practice: bool) -> void:
 	practice = is_practice
 	var box := _screen("Practice" if practice else "Quick Match")
 	var names := TEAMS.map(func(t): return t.name)
-	_option(box, "team", "Your team", [0, 1, 2, 3], names)
-	_option(box, "opponent", "Opponent", [0, 1, 2, 3], names)
+	_option(box, "team", "Your team", range(TEAMS.size()), names)
+	_option(box, "opponent", "Opponent", range(TEAMS.size()), names)
 	if not practice:
 		_overs_row(box)
 	_option(box, "difficulty", "Difficulty", [0, 1, 2], AI.LEVELS)
 	_option(box, "night", "Time", [false, true], ["Day", "Night"])
+	_option(box, "weather", "Weather", [0, 1, 2], ["Clear", "Overcast", "Rain"])
 	if not practice:
 		_option(box, "super_over", "Tie", [true, false], ["Super Over", "Stays a tie"])
 	if practice:
@@ -181,6 +183,8 @@ func show_settings() -> void:
 	var box := _screen("Settings")
 	_option(box, "quality", "Graphics", [0, 1, 2], QUALITY)
 	_option(box, "sound", "Sound", [true, false], ["On", "Off"])
+	_option(box, "commentary", "Commentary text", [true, false], ["On", "Off"])
+	_button(box, "Edit teams and players", modes.show_teams)
 	_button(box, "Back", show_main)
 
 func show_help() -> void:
@@ -197,7 +201,9 @@ func start(bat_first: bool) -> void:
 	if opponent == opts.team:
 		opponent = (opponent + 1) % TEAMS.size()
 	open_match(Match.new(), {"overs": opts.overs, "difficulty": opts.difficulty, "night": opts.night, "super_over": opts.super_over,
-		"quality": opts.quality, "practice": practice, "bat_first": bat_first, "teams": [TEAMS[opts.team], TEAMS[opponent]]})
+		"quality": opts.quality, "weather": opts.weather, "commentary": opts.commentary, "practice": practice, "bat_first": bat_first, "teams": [TEAMS[opts.team], TEAMS[opponent]]})
+	if not practice:
+		modes.track(game, {})
 	hud.quit_requested.connect(func():
 		stop()
 		show_main())
